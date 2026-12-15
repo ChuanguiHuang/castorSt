@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Control the local castorSt services without relying on the working directory."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = [str(ROOT / ".venv/bin/python"), "-E", "-s", "-B"]
+COMPOSE = ["sh", "scripts/compose.sh"]
+SERVICES = {"web": "web", "clsTelegraph": "clsTelegraph", "postgreSQL": "postgres"}
+STATUS_COLORS = {
+    "active": "32",
+    "inactive": "31",
+    "starting": "33",
+    "restarting": "33",
+    "unhealthy": "1;31",
+    "notConfigured": "90",
+    "unknown": "38;5;208",
+}
+
+
+def run(cmd, capture=False):
+    return subprocess.run(cmd, cwd=ROOT, check=True, text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def compose(*args, capture=False):
+    return run([*COMPOSE, *args], capture=capture)
+
+
+def state(row):
+    if row is None or row["State"] in {"created", "exited", "dead"}:
+        return "inactive"
+    if row["State"] != "running":
+        return row["State"]
+    health = row.get("Health")
+    return "active" if health in (None, "", "healthy") else health
+
+
+def format_status(status):
+    color = STATUS_COLORS.get(status)
+    if not color or not sys.stdout.isatty() or os.getenv("NO_COLOR") or os.getenv("TERM") == "dumb":
+        return status
+    return f"\033[{color}m{status}\033[0m"
+
+
+def show_status(names, configured):
+    rows = {}
+    available = any(SERVICES[name] in configured for name in names)
+    try:
+        if available:
+            output = compose("ps", "--all", "--format", "json", capture=True).strip()
+            items = json.loads(output) if output.startswith("[") else [
+                json.loads(line) for line in output.splitlines() if line.strip()
+            ]
+            rows = {item["Service"]: item for item in items}
+    except subprocess.CalledProcessError:
+        rows = None
+    for name in names:
+        service = SERVICES[name]
+        if service not in configured:
+            status = "notConfigured"
+        elif rows is None:
+            status = "unknown"
+        else:
+            status = state(rows.get(service))
+        print(name, format_status(status))
+    if rows is None:
+        hint = ("请检查 OrbStack 是否已启动。" if sys.platform == "darwin" else
+                "请用项目账号检查 Rootless Docker，运行 systemctl --user status docker。")
+        sys.exit("无法查询本机服务，" + hint)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="castor_st", allow_abbrev=False,
+                                     description="管理 castorSt 本机服务。省略服务名时操作所有已配置服务。")
+    actions = parser.add_mutually_exclusive_group(required=True)
+    for name, description in [
+        ("status", "查询状态"), ("start", "启动并等待就绪"), ("stop", "停止并保留数据"),
+        ("restart", "重启并等待就绪"), ("logs", "查看最近 80 行日志"),
+        ("check", "验证数据库及 Python 环境"), ("backup", "备份数据库"),
+        ("migrate", "备份后升级数据库结构"),
+    ]:
+        actions.add_argument("--" + name, dest="action", action="store_const",
+                             const=name, help=description)
+    actions.add_argument("--history", nargs=2, metavar=("START", "END"), help="采集或续传指定日期范围")
+    actions.add_argument("--progress", nargs="*", metavar="DATE", help="查询最近或指定范围的历史进度")
+    actions.add_argument("--verify-history", nargs=2, metavar=("START", "END"), help="只读校验历史归档")
+    parser.add_argument("--max-pages", type=int, help="本次历史任务最多请求的总页数")
+    parser.add_argument("service", nargs="?", choices=SERVICES)
+    args = parser.parse_args(argv)
+    if args.max_pages is not None and (not args.history or args.max_pages <= 0):
+        parser.error("--max-pages 仅适用于 --history，须为正整数")
+    for action, dates in (("history", args.history), ("progress", args.progress),
+                          ("verify", args.verify_history)):
+        if dates is not None:
+            if args.service or len(dates) not in (0, 2):
+                parser.error("历史操作请用起止日期 YYYY-MM-DD YYYY-MM-DD")
+            limit = ["--max-pages", str(args.max_pages)] if args.max_pages else []
+            run([*PYTHON, "-m", "scripts.collect_cls_history", action, *dates, *limit])
+            return
+    if args.action in {"backup", "migrate", "check"}:
+        if args.service not in (None, "postgreSQL"):
+            parser.error("该操作只支持 postgreSQL。")
+        if args.action == "check":
+            run([*PYTHON, "scripts/check_environment.py"])
+            run([*PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                 "backend/tests/test_news_schema.py"])
+            return
+        run(["sh", "scripts/backup_db.sh"])
+        if args.action == "migrate":
+            run([*PYTHON, "-m", "alembic", "-c", "backend/alembic.ini", "upgrade", "head"])
+        return
+
+    configured = set(compose("config", "--services", capture=True).splitlines())
+    names = [args.service] if args.service else list(SERVICES)
+    if args.action == "status":
+        show_status(names, configured)
+        return
+    targets = [SERVICES[n] for n in names if SERVICES[n] in configured]
+    if not targets:
+        parser.error("指定的服务尚未配置，未执行任何操作。")
+    if args.action == "logs":
+        compose("logs", "--tail", "80", *targets)
+        return
+    if args.action == "stop":
+        compose("stop", *targets)
+    else:
+        if args.action == "restart":
+            compose("restart", "--no-deps", *targets)
+        compose("up", "-d", "--no-recreate", "--wait", "--wait-timeout", "75",
+                *(["--no-deps"] if args.service else []), *targets)
+    show_status(names, configured)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except FileNotFoundError as error:
+        sys.exit(f"找不到 {error.filename}，请检查本机项目环境。")
