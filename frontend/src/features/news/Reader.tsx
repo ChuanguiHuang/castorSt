@@ -6,13 +6,14 @@ import { Menu as MenuIcon, PanelLeftOpen } from 'lucide-react'
 import { Button, Notice } from '../../components/ui/controls'
 import { get, newsUrl, PAGE_SIZE, type CalendarMonth, type Filters, type Page, type Ref } from './api'
 import { useMedia, usePreference } from './preferences'
-import { Sidebar, channels, type Theme } from './Sidebar'
+import { Sidebar, channels, type CalendarProps, type Theme } from './Sidebar'
 import { DatePicker, FilterBar } from './Filters'
 import { NewsList } from './NewsList'
 import { ArticleView } from './ArticleView'
 import { todayInShanghai, useLiveNews } from './live'
 import { Market } from '../market/Market'
-import { LimitPools } from '../market/LimitPools'
+import { LimitPools, usePoolDates } from '../market/LimitPools'
+import { needsLogin } from '../market/api'
 
 const initial: Filters = { channel: 'all', ...todayInShanghai(), q: '', order: 'newest', saved: false, subjects: [] }
 const titles = { news: '财联社电报', watchlist: '我的自选', 'limit-pools': '涨跌停池' }
@@ -52,7 +53,18 @@ export function Reader() {
     queryKey: ['calendar'], queryFn: ({ signal }) => get<CalendarMonth[]>('/api/calendar', signal),
     staleTime: 60000, refetchInterval: 60000,
   })
-  const months = calendar.data ?? []
+  const pools = view === 'limit-pools'
+  const poolDates = usePoolDates(pools)
+  const months = (pools ? poolDates.data : calendar.data) ?? []
+  // Keep an explicit day even when the other view has no data for it.
+  // A whole news month only needs a default day while viewing pools.
+  const calendarProps: CalendarProps = {
+    filters: pools && !filters.day ? {
+      month: filters.month,
+      day: filters.month === today.month ? today.day : months.find(m => m.month === filters.month)?.days.at(-1) ?? null,
+    } : filters,
+    months, select: change, singleDay: pools,
+  }
   const [saved, setSaved] = filters.month === '2026-01' ? archiveSaved : liveSaved
   const isToday = filters.month === today.month && filters.day === today.day && !filters.saved
   const updating = isToday || (filters.month === today.month && !filters.day && !filters.saved)
@@ -150,7 +162,7 @@ export function Reader() {
     const previous = lastDay.current
     if (previous === today) return
     lastDay.current = today
-    if (!filters.saved && filters.month === previous.month && filters.day === previous.day) change(today)
+    if ((!filters.saved || pools) && filters.month === previous.month && filters.day === previous.day) change(today)
   }, [today])
 
   useEffect(() => {
@@ -194,7 +206,9 @@ export function Reader() {
   })
 
   const marketProps = { showSide, narrow, openMenu: () => narrow ? setDrawer(true) : collapse(false) }
-  const side = <Sidebar filters={filters} months={months} counts={page?.counts ?? {}} savedCount={saved.length}
+  const showCalendar = !market || (pools && !needsLogin(poolDates.error))
+  const side = <Sidebar filters={filters} calendar={showCalendar ? calendarProps : undefined}
+    counts={page?.counts ?? {}} savedCount={saved.length}
     theme={theme} setTheme={setTheme} view={view}
     showMarket={next => { location.hash = '/' + next; setDrawer(false) }}
     change={patch => {
@@ -214,7 +228,7 @@ export function Reader() {
         onClick={() => change({ ...today, saved: false, order: 'newest' })}>
         <span/>{isToday ? status : '回到实时'}
       </button>
-      <div className="ml-auto"><DatePicker filters={filters} months={months} change={change}/></div>
+      <div className="ml-auto"><DatePicker {...calendarProps}/></div>
     </header>
     <FilterBar filters={filters} change={change} searchRef={searchRef} term={term} setTerm={setTerm}/>
     {mobile && !filters.saved && <nav className="channel-tabs" aria-label="频道切换">
@@ -253,7 +267,7 @@ export function Reader() {
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>}
-    {view === 'limit-pools' ? <LimitPools {...marketProps}/> :
+    {pools ? <LimitPools {...marketProps} calendar={calendarProps} dates={poolDates} today={today}/> :
       market ? <Market {...marketProps}/> :
       calendar.error && !calendar.data ? <Notice error={calendar.error} retry={calendar.refetch}/> :
       mobile ? <><div hidden={reading} className="size-full">{list}</div>{reading && detail}</> :

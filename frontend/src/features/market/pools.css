@@ -3,16 +3,9 @@
 :root[data-theme=dark] .pools { --amber: #f4bc68; }
 .pool-header, .pool-bar, .pool-filters, .pool-source { flex-shrink: 0; }
 .pool-header { gap: 16px; }
-.pool-date, .pool-date label, .pool-bar, .pool-tabs, .pool-tabs button, .pool-filters,
+.pool-date, .pool-bar, .pool-tabs, .pool-tabs button, .pool-filters,
 .pool-check, .pool-mine, .pool-name, .pool-table thead button { display: flex; align-items: center; }
 .pool-date { margin-left: auto; gap: 3px; font-size: 13px; }
-.pool-date label { position: relative; border: 1px solid var(--rule); border-radius: 8px; }
-.pool-date select { cursor: pointer; appearance: none; padding: 6px 31px 6px 35px; font-weight: 550; }
-.pool-date option { background: var(--paper); }
-.pool-date label svg { pointer-events: none; position: absolute; color: var(--slate); }
-.pool-date label svg:first-child { left: 11px; }
-.pool-date label svg:last-child { right: 10px; }
-.pool-return { color: var(--accent-text); margin-right: 6px; }
 .pool-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; padding: 22px var(--pad) 10px; }
 .pool-stat {
   --tone: var(--slate);
@@ -107,10 +100,6 @@
   .pool-header .market-session { width: 100%; order: 3; margin-left: 0; }
   .pool-header .market-session time { display: inline; }
   .pool-date { gap: 0; }
-  .pool-date select { font-size: 12px; padding: 5px 23px 5px 9px; }
-  .pool-date label svg:first-child { display: none; }
-  .pool-date label svg:last-child { right: 6px; }
-  .pool-return { display: none; }
   .pool-summary { gap: 7px; padding-block: 14px 5px; }
   .pool-stat { padding: 10px; gap: 5px; }
   .pool-stat svg { display: none; }
@@ -137,7 +126,8 @@
   .pool-stat { padding: 9px 5px; text-align: center; display: block; }
   .pool-stat b { margin-top: 3px; display: block; }
   .pool-header h1 { font-size: 16px; }
-  .pool-date button { width: 25px; }
+  .pool-header .live-status { padding-inline: 2px; white-space: nowrap; }
+  .pool-date [title="选择日期"] > svg:first-child { display: none; }
   .pool-count { display: none; }
   .pool-source span:first-child { display: none; }
   .pool-source span:nth-child(2) { margin-left: 0; }

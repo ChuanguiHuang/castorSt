@@ -2,8 +2,8 @@ import { useState, type RefObject } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDownWideNarrow, CalendarDays, Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react'
 import { Button, Menu, MenuItem, Notice } from '../../components/ui/controls'
-import { dayLabel, get, type CalendarMonth, type Filters, type Options, type Order, type Ref } from './api'
-import { Calendar } from './Sidebar'
+import { dayLabel, get, type Filters, type Options, type Order, type Ref } from './api'
+import { Calendar, type CalendarProps } from './Sidebar'
 
 type Props = {
   filters: Filters
@@ -12,15 +12,16 @@ type Props = {
 
 const sorting: Record<Order, string> = { featured: '重大置顶', newest: '时间倒序', oldest: '时间正序' }
 
-export function DatePicker({ filters, months, change }: Props & { months: CalendarMonth[] }) {
+export function DatePicker(props: CalendarProps) {
   const [open, setOpen] = useState(false)
+  const { filters, singleDay, select } = props
   return <Menu label="选择日期" open={open} onOpenChange={setOpen}
     trigger={<Button size="sm" title="选择日期" className="px-1">
       <CalendarDays size={15}/>
-      {dayLabel(filters.month, filters.day)}<ChevronDown size={14}/>
+      {singleDay && !filters.day ? '选择日期' : dayLabel(filters.month, filters.day)}<ChevronDown size={14}/>
     </Button>}>
-    <Calendar filters={filters} months={months} select={date => {
-      change(date)
+    <Calendar {...props} select={date => {
+      select(date)
       if (date.month === filters.month) setOpen(false)
     }}/>
   </Menu>

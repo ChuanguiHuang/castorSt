@@ -23,35 +23,40 @@ const themes = [
 ] as const
 export type Theme = typeof themes[number]['value']
 
-type CalendarProps = {
+export type CalendarProps = {
   filters: Pick<Filters, 'month' | 'day'>
   months: CalendarMonth[]
   select: (date: Pick<Filters, 'month' | 'day'>) => void
+  singleDay?: boolean
 }
 
-export function Calendar({ filters: { month, day }, months, select }: CalendarProps) {
-  const index = months.findIndex(m => m.month === month)
-  const current = months[index]
+export function Calendar({ filters: { month, day }, months, select, singleDay }: CalendarProps) {
+  const current = months.find(m => m.month === month)
+  // A date selected in another view can lie outside this archive's range.
+  const previous = months.filter(m => m.month < month).at(-1)
+  const next = months.find(m => m.month > month)
   const [year, number] = month.split('-').map(Number)
   const firstColumn = (new Date(year, number - 1, 1).getDay() + 6) % 7 + 1
   const length = new Date(year, number, 0).getDate()
-  const switchMonth = (target: CalendarMonth) => select({ month: target.month, day: null })
+  function switchMonth(target?: CalendarMonth) {
+    if (target) select({ month: target.month, day: singleDay ? target.days.at(-1) ?? null : null })
+  }
 
   return <section className="calendar" aria-label="归档日期">
     <div className="calendar-head">
-      <Button title="上个月" className="size-6" disabled={index <= 0}
-        onClick={() => switchMonth(months[index - 1])}><ChevronLeft size={16}/></Button>
-      <select value={month} aria-label="选择年月" onChange={e => select({ month: e.target.value, day: null })}>
+      <Button title="上个月" className="size-6" disabled={!previous}
+        onClick={() => switchMonth(previous)}><ChevronLeft size={16}/></Button>
+      <select value={month} aria-label="选择年月" onChange={e => switchMonth(months.find(m => m.month === e.target.value))}>
         {!current && <option value={month}>{year}年{number}月</option>}
         {months.map(m => <option key={m.month} value={m.month}>
           {m.month.slice(0, 4)}年{Number(m.month.slice(5))}月
         </option>)}
       </select>
-      <Button title="下个月" className="size-6" disabled={!current || !months[index + 1]}
-        onClick={() => switchMonth(months[index + 1])}><ChevronRight size={16}/></Button>
-      <button className="month" aria-pressed={!day} onClick={() => select({ month, day: null })}>
+      <Button title="下个月" className="size-6" disabled={!next}
+        onClick={() => switchMonth(next)}><ChevronRight size={16}/></Button>
+      {!singleDay && <button className="month" aria-pressed={!day} onClick={() => select({ month, day: null })}>
         {!day && <Check size={12}/>}整月
-      </button>
+      </button>}
     </div>
     <div className="days">
       {[...'一二三四五六日'].map(w => <span key={w}>{w}</span>)}
@@ -78,7 +83,7 @@ function Shortcuts() {
 
 type Props = {
   filters: Filters
-  months: CalendarMonth[]
+  calendar?: CalendarProps
   counts: Page['counts']
   savedCount: number
   theme: Theme
@@ -89,7 +94,7 @@ type Props = {
   showMarket: (next: 'watchlist' | 'limit-pools') => void
 }
 
-export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, change, close, view, showMarket }: Props) {
+export function Sidebar({ filters, calendar, counts, savedCount, theme, setTheme, change, close, view, showMarket }: Props) {
   const market = view !== 'news'
   const watchlist = useWatchlist()
   function channel(value: Channel) {
@@ -124,7 +129,7 @@ export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, 
           <Bookmark size={17}/>我的收藏<span>{savedCount}</span>
         </button>
       </nav>
-      {!market && <Calendar filters={filters} months={months} select={change}/>}
+      {calendar && <Calendar {...calendar}/>}
     </div>
     <div className="side-footer">
       <div className="segmented" aria-label="外观">
