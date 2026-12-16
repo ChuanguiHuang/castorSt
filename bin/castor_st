@@ -96,7 +96,7 @@ def main(argv=None):
                              const=name, help=description)
     actions.add_argument("--history", nargs=2, metavar=("START", "END"), help="采集或续传指定日期范围")
     actions.add_argument("--progress", nargs="*", metavar="DATE",
-                         help="查询归档覆盖，默认从 2015-01-26 至北京时间昨天，可指定起止日期")
+                         help="默认查询 2015-01-26 至北京时间昨天的归档覆盖和今日实时采集，可指定起止日期查看历史进度")
     actions.add_argument("--verify-history", nargs=2, metavar=("START", "END"), help="只读校验历史归档")
     parser.add_argument("--max-pages", type=int, help="本次历史任务最多请求的总页数")
     parser.add_argument("service", nargs="?", choices=["web", *SERVICES],

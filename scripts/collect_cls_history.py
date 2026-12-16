@@ -6,13 +6,38 @@ from datetime import date, datetime, timedelta
 import psycopg
 
 from backend.app.archive.history import archive_path, archives, verify_day
+from backend.app.collectors.cls import realtime
 from backend.app.collectors.cls.client import CLSClient
-from backend.app.collectors.cls.historical import SHANGHAI
+from backend.app.collectors.cls.historical import SHANGHAI, day_bounds
 from backend.app.collectors.cls.history_run import History, pending_history_items
 from scripts.local_db import connect
 
 
 PROGRESS_START = date(2015, 1, 26)
+
+
+def report_realtime(db, today):
+    """Count each published article once, even across channels and revisions."""
+    count, latest, last_success = db.execute("""
+        SELECT count(*), max(a.published_at),
+               (SELECT max(last_success_at) FROM system.checkpoints
+                WHERE fetch_mode='realtime' AND checkpoint_key = %s || channel_code)
+        FROM news.articles a
+        WHERE a.source='cls' AND a.published_at >= to_timestamp(%s)
+          AND a.published_at < to_timestamp(%s)
+          AND EXISTS (
+              SELECT 1 FROM news.observations o
+              WHERE o.news_key=a.news_key AND o.fetch_mode='realtime'
+          )
+    """, (realtime.PREFIX, *day_bounds(today))).fetchone()
+
+    def display_time(value):
+        return value.astimezone(SHANGHAI).strftime("%Y-%m-%d %H:%M:%S") if value else "暂无"
+
+    print(f"\n今日实时采集  {today}")
+    print(f"已采集新闻    {count} 条")
+    print(f"最新新闻时间  {display_time(latest)}")
+    print(f"上次成功抓取  {display_time(last_success)}")
 
 
 def report(db, job, *, verify=False, coverage_only=False):
@@ -95,8 +120,8 @@ def main():
     if args.dates:
         job = History(*args.dates)
     else:
-        yesterday = datetime.now(SHANGHAI).date() - timedelta(days=1)
-        job = History(PROGRESS_START, yesterday)
+        today = datetime.now(SHANGHAI).date()
+        job = History(PROGRESS_START, today - timedelta(days=1))
     with connect("castor_app") as db:
         if args.action == "history":
             with CLSClient() as client:
@@ -106,6 +131,8 @@ def main():
         with db.transaction():
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             ok = report(db, job, verify=args.action == "verify", coverage_only=not args.dates)
+            if not args.dates:
+                report_realtime(db, today)
             if args.action == "history" and not finished and pages != args.max_pages:
                 raise SystemExit("翻页完成，仍有异常记录待补拉，相关日期未归档")
             if args.action == "verify":

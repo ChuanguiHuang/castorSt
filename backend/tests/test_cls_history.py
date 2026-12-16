@@ -11,6 +11,7 @@ import pytest
 
 from backend.app.archive.history import archive_path, archives
 from backend.app.archive.parquet import daily_table
+from backend.app.collectors.cls import realtime
 from backend.app.collectors.cls.client import Page
 from backend.app.collectors.cls.historical import FIRST_VISIBLE, day_bounds, history_step
 from backend.app.collectors.cls.history_run import History, pending_history_items
@@ -291,6 +292,8 @@ def test_progress_rolls_over_at_shanghai_midnight(monkeypatch, tmp_path, capsys,
 
     connection = MagicMock()
     connection.__enter__.return_value = connection
+    show_today = MagicMock()
+    monkeypatch.setattr(collect_cls_history, "report_realtime", show_today)
     monkeypatch.setattr(collect_cls_history, "connect", lambda role: connection)
     monkeypatch.setattr(collect_cls_history, "datetime", Clock)
     monkeypatch.setattr("backend.app.collectors.cls.history_run.datetime", Clock)
@@ -309,6 +312,44 @@ def test_progress_rolls_over_at_shanghai_midnight(monkeypatch, tmp_path, capsys,
     assert f"已归档 {expected}  独立新闻 8682 条" in output
     assert ("未归档 1 天  2026-12-15" in output) == (end == "2026-12-15")
     connection.execute.assert_called_once_with("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    show_today.assert_called_once_with(connection, date.fromisoformat(end) + timedelta(days=1))
+
+
+def test_realtime_progress_counts_unique_news_and_independent_success(db, monkeypatch, capsys):
+    monkeypatch.setattr(realtime, "PREFIX", "test:" + uuid4().hex)
+    db.execute("SET LOCAL TIME ZONE 'UTC'")
+
+    def output(day):
+        collect_cls_history.report_realtime(db, day)
+        return capsys.readouterr().out
+
+    assert "上次成功抓取  暂无" in output(START)
+    db.execute("""
+        INSERT INTO system.checkpoints
+            (checkpoint_key, channel_code, fetch_mode, cursor_time, last_success_at)
+        VALUES (%s, 'all', 'realtime', 1, to_timestamp(%s)),
+               (%s, 'red', 'realtime', 1, to_timestamp(%s)),
+               (%s, 'watch', 'historical', 1, to_timestamp(%s))
+    """, (realtime.PREFIX + "all", LO + 80, realtime.PREFIX + "red", LO + 95,
+          realtime.PREFIX + "watch", LO + 100))
+    empty = output(START)
+    assert "已采集新闻    0 条" in empty and "最新新闻时间  暂无" in empty
+    assert f"上次成功抓取  {START} 00:01:35" in empty
+
+    def save(channel, rows, mode="realtime"):
+        page = Page(channel, HI, datetime.fromtimestamp(HI, UTC), rows)
+        assert news.save_page(db, page, uuid4(), mode).status == "success"
+
+    rows = [{"id": uuid4().hex, "ctime": LO + t} for t in (-1, 0, 60, 86400)]
+    save("all", rows)
+    save("red", [rows[2]])
+    save("all", [dict(rows[2], title="修订")])
+    save("all", [{"id": uuid4().hex, "ctime": LO + 90}], "historical")
+    assert output(START).splitlines() == [
+        "", f"今日实时采集  {START}", "已采集新闻    2 条",
+        f"最新新闻时间  {START} 00:01:00", f"上次成功抓取  {START} 00:01:35",
+    ]
+    assert f"上次成功抓取  {START} 00:01:35" in output(END)
 
 
 def test_history_cli_requires_range_and_never_calls_docker(monkeypatch):
