@@ -9,7 +9,7 @@ from redis.exceptions import RedisError
 
 from backend.app.collectors.ths.archive import archive, directory
 from backend.app.collectors.ths.client import THSClient
-from backend.app.collectors.ths.market import Market, SH, connect, prepare, settings
+from backend.app.collectors.ths.market import Market, SH, connect, expiry, prepare, settings
 from backend.app.collectors.ths.scheduler import CLOSE_START, Scheduler, interval, market_open
 from backend.app.core.config import data_root
 
@@ -65,6 +65,7 @@ def run(args, client, env, root, stopped):
             now = datetime.now(SH)
             if now.date() != calendar_day:
                 trading = now.date() in client.trading_days()
+                market.db.set(market.key("session", now.date()), int(trading), exat=expiry(now.date()))
                 calendar_day = now.date()
             if not trading or now.time() < time(9, 30):
                 if args.once or args.rounds:

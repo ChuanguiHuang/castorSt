@@ -125,7 +125,6 @@ export function ArticleView(props: Props) {
             <Priority level={article.level}/>
             <span className="source">财联社</span><span>·</span>
             <time>{article.month.slice(0, 4)}年{dayLabel(article.month, article.day)}　{article.time}</time>
-            {article.sample_source && <span className="sample-tag">示例 · 原文 {article.sample_source}</span>}
           </div>
           {article.title && <h1>{article.title}</h1>}
           <div className="body-text" style={{ fontSize: size }}>

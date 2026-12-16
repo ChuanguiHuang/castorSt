@@ -1,0 +1,20 @@
+# Optional access for the existing Web service when the local THS demo is prepared.
+services:
+  backend:
+    networks: [default, market]
+    volumes:
+      - ${CASTOR_DATA_ROOT:-./data}/config:/opt/castor/data/config
+    secrets:
+      - ths_reader
+      - ths_search
+
+networks:
+  market:
+    external: true
+    name: castor-st-market_default
+
+secrets:
+  ths_reader:
+    file: ./.secrets/ths_reader
+  ths_search:
+    environment: HITHINK_FINANCE_API_KEY

@@ -1,16 +1,11 @@
 """Shared index for archived and live CLS reader entries."""
-from calendar import monthrange
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
-from functools import lru_cache
 import re
 from typing import Literal
 
-import pyarrow.parquet as pq
 from pydantic import BaseModel
-
-from backend.app.core.config import data_root
 
 
 Channel = Literal["all", "red", "announcement", "watch", "hk_us", "fund", "remind"]
@@ -20,23 +15,11 @@ COLUMNS = [
     "subject_refs_all", "stock_refs_all",
 ]
 
-JANUARY = "2026-01"
-JANUARY_DAYS = range(1, monthrange(2026, 1)[1] + 1)
-PREVIEW_MONTH = "2026-02"
-# Match weekdays across the month boundary without writing simulated data to Parquet.
-PREVIEW_DAYS = {25: 1, 26: 2, 27: 3}
-
 
 class CalendarMonth(BaseModel):
     month: str
     days: list[int]
     sample: bool = False
-
-
-CALENDAR = [
-    CalendarMonth(month=JANUARY, days=list(JANUARY_DAYS)),
-    CalendarMonth(month=PREVIEW_MONTH, days=list(PREVIEW_DAYS.values()), sample=True),
-]
 
 
 class Reference(BaseModel):
@@ -106,35 +89,23 @@ def make_entry(row):
     search = " ".join([text, title, *(s.name for s in subjects),
                        *(f"{s.id} {s.name}" for s in stocks)]).casefold()
     links = {("subject", s.id) for s in subjects} | {("stock", s.id) for s in stocks}
-    # Adjacent Chinese characters also match stories filed under different tags.
-    headline = title or re.sub(r"^财联社\d+月\d+日电[，,]?", "", body[:60])
-    links.update(("text", pair) for pair in re.findall(r"(?=([一-鿿]{2}))", headline))
     return Entry(article, search, links)
 
 
-def calendar_entries(root):
-    for day in JANUARY_DAYS:
-        path = root / f"202601{day:02}.parquet"
-        table = pq.ParquetFile(path).read(columns=COLUMNS)
-        for row in table.to_pylist():
-            published = row["published_at"].date()
-            if published != date(2026, 1, day):
-                raise ValueError("归档日期与文件名不一致")
-            entry = make_entry(row)
-            yield entry
-            if day in PREVIEW_DAYS:
-                copy = entry.article.model_copy(update={
-                    "id": f"sample-{PREVIEW_MONTH}-{entry.article.id}",
-                    "month": PREVIEW_MONTH, "day": PREVIEW_DAYS[day], "sample_source": published,
-                })
-                yield Entry(copy, entry.search, entry.links)
+def related_links(entry):
+    # Keep the adjacent-character matches in the index, not a second set on every article.
+    article = entry.article
+    headline = article.title or re.sub(r"^财联社\d+月\d+日电[，,]?", "", article.body[:60])
+    yield from entry.links
+    for pair in set(re.findall(r"(?=([一-鿿]{2}))", headline)):
+        yield "text", pair
 
 
 class Archive:
     def __init__(self, entries, months):
         self.entries = {month: [] for month in months}
         self.by_id = {}
-        self.index = defaultdict(set)
+        self.index = defaultdict(list)
         refs = {"subject": {}, "stock": {}}
         for entry in entries:
             item = entry.article
@@ -142,11 +113,10 @@ class Archive:
                 raise ValueError("归档中存在重复电报")
             self.entries[item.month].append(entry)
             self.by_id[item.id] = entry
-            for link in entry.links:
-                self.index[item.month, link].add(item.id)
-            if not item.sample_source:
-                refs["subject"].update((s.id, s) for s in item.subjects)
-                refs["stock"].update((s.id, s) for s in item.stocks)
+            for link in related_links(entry):
+                self.index[item.month, link].append(item.id)
+            refs["subject"].update((s.id, s) for s in item.subjects)
+            refs["stock"].update((s.id, s) for s in item.stocks)
         for entries in self.entries.values():
             entries.sort(key=lambda e: (e.article.day, e.article.time, e.article.id), reverse=True)
 
@@ -155,7 +125,7 @@ class Archive:
 
         self.options = Options(subjects=most_frequent("subject"), stocks=most_frequent("stock"))
 
-    def page(self, *, month=JANUARY, day=None, q="", subject=None, stock=None, channel="all",
+    def page(self, *, month, day=None, q="", subject=None, stock=None, channel="all",
              order="featured", offset=0, limit=50, ids=None, anchor=None):
         query = q.strip().casefold()
         saved = set(ids.split(",")) if ids is not None else None
@@ -194,7 +164,7 @@ class Archive:
         current = self.by_id[article_id]
         # Avoid suggesting unrelated items just because both are market news.
         matches = defaultdict(Counter)
-        for link in current.links:
+        for link in related_links(current):
             group = self.index[current.article.month, link]
             if link[0] == "subject" and len(group) > 500:
                 continue
@@ -212,9 +182,3 @@ class Archive:
             ranked.append((score, article.day, article.time, key))
         ids = [row[-1] for row in sorted(ranked, reverse=True)[:5]]
         return Detail(article=current.article, related=[self.by_id[key].article for key in ids])
-
-
-@lru_cache(maxsize=1)
-def january_archive():
-    return Archive(calendar_entries(data_root() / "parquet" / "cls" / "2026" / "01"),
-                   [JANUARY, PREVIEW_MONTH])

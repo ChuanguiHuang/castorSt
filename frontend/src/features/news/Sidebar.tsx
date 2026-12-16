@@ -1,8 +1,9 @@
 import {
   Activity, Bell, Bookmark, Building2, ChartPie, Check, ChevronLeft, ChevronRight, Flame,
-  Globe2, Keyboard, Monitor, Moon, Newspaper, PanelLeftClose, Sun,
+  Globe2, Keyboard, Monitor, Moon, Newspaper, PanelLeftClose, Star, Sun,
 } from 'lucide-react'
 import { Button, Menu } from '../../components/ui/controls'
+import { useWatchlist } from '../market/api'
 import { countLabel, dayLabel, type CalendarMonth, type Channel, type Filters, type Page } from './api'
 
 export const channels = [
@@ -40,7 +41,12 @@ export function Calendar({ filters: { month, day }, months, select }: CalendarPr
     <div className="calendar-head">
       <Button title="上个月" className="size-6" disabled={index <= 0}
         onClick={() => switchMonth(months[index - 1])}><ChevronLeft size={16}/></Button>
-      <h3 aria-live="polite">{year}年{number}月</h3>
+      <select value={month} aria-label="选择年月" onChange={e => select({ month: e.target.value, day: null })}>
+        {!current && <option value={month}>{year}年{number}月</option>}
+        {months.map(m => <option key={m.month} value={m.month}>
+          {m.month.slice(0, 4)}年{Number(m.month.slice(5))}月
+        </option>)}
+      </select>
       <Button title="下个月" className="size-6" disabled={!current || !months[index + 1]}
         onClick={() => switchMonth(months[index + 1])}><ChevronRight size={16}/></Button>
       <button className="month" aria-pressed={!day} onClick={() => select({ month, day: null })}>
@@ -54,7 +60,6 @@ export function Calendar({ filters: { month, day }, months, select }: CalendarPr
           style={d === 1 ? { gridColumnStart: firstColumn } : undefined}
           disabled={!current?.days.includes(d)} onClick={() => select({ month, day: d })}>{d}</button>)}
     </div>
-    {current?.sample && <p className="calendar-note">示例数据 · 仅 {current.days.length} 天可选</p>}
   </section>
 }
 
@@ -80,9 +85,12 @@ type Props = {
   setTheme: (v: Theme) => void
   change: (patch: Partial<Filters>) => void
   close: () => void
+  market: boolean
+  showMarket: () => void
 }
 
-export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, change, close }: Props) {
+export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, change, close, market, showMarket }: Props) {
+  const watchlist = useWatchlist()
   function channel(value: Channel) {
     change({ channel: value, saved: false })
   }
@@ -92,22 +100,27 @@ export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, 
       <Button title="收起侧栏" className="ml-auto" onClick={close}><PanelLeftClose size={17}/></Button>
     </div>
     <div className="side-scroll">
-      <nav aria-label="财联社频道">
+      <nav aria-label="行情与财联社频道">
+        <h2>市场行情</h2>
+        <button className="nav-row" aria-pressed={market} onClick={showMarket}>
+          <Star size={17} fill={market ? 'currentColor' : 'none'}/>我的自选<span>{watchlist.data?.stocks.length}</span>
+        </button>
+        <div className="side-rule"/>
         <h2>财联社频道</h2>
         {channels.map(({ value, icon: Icon, label }) =>
-          <button className="nav-row" key={value} aria-pressed={!filters.saved && filters.channel === value}
+          <button className="nav-row" key={value} aria-pressed={!market && !filters.saved && filters.channel === value}
             onClick={() => channel(value)}>
             <Icon size={17} className={value === 'red' ? 'text-hot' : ''} />
             {label}
             {!filters.saved && <span>{countLabel(counts[value] ?? 0)}</span>}
           </button>)}
         <div className="side-rule"/>
-        <button className="nav-row" aria-pressed={filters.saved}
+        <button className="nav-row" aria-pressed={!market && filters.saved}
           onClick={() => change({ saved: true, channel: 'all', day: null, subjects: [], stock: undefined, q: '' })}>
           <Bookmark size={17}/>我的收藏<span>{savedCount}</span>
         </button>
       </nav>
-      <Calendar filters={filters} months={months} select={change}/>
+      {!market && <Calendar filters={filters} months={months} select={change}/>}
     </div>
     <div className="side-footer">
       <div className="segmented" aria-label="外观">
@@ -115,7 +128,7 @@ export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, 
           <button key={value} aria-pressed={theme === value} title={label} aria-label={label}
             onClick={() => setTheme(value)}><Icon size={15}/></button>)}
       </div>
-      <Shortcuts />
+      {!market && <Shortcuts />}
     </div>
   </aside>
 }

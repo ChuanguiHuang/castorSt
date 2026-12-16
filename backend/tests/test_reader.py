@@ -1,11 +1,17 @@
 """Read-only integration checks for the CLS archive and calendar."""
 import asyncio
+from datetime import date, datetime
+
+import psycopg
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 import httpx
 import pytest
 
 from backend.app.api.reader import app
 from backend.app.core.config import data_root
+from backend.app.services import live_reader
 
 
 @pytest.fixture(scope="module")
@@ -19,6 +25,7 @@ def get():
             return await client.get(path, params=params)
 
     def fetch(path="/api/news", **params):
+        params.setdefault("month", "2026-01")
         return asyncio.run(request(path, params))
 
     return fetch
@@ -68,36 +75,103 @@ def test_missing_article(get):
     assert get("/api/news/not-in-archive").status_code == 404
 
 
-def test_calendar_bounds_and_month_totals(get):
-    assert get("/api/calendar").json()[:2] == [
-        {"month": "2026-01", "days": list(range(1, 32)), "sample": False},
-        {"month": "2026-02", "days": [1, 2, 3], "sample": True},
+@pytest.fixture
+def archive_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(live_reader, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(live_reader, "today", lambda: date(2026, 12, 16))
+
+    def offline(role):
+        raise psycopg.OperationalError("offline")
+
+    monkeypatch.setattr(live_reader, "connect", offline)
+
+    async def request(path, params):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://test") as client:
+            return await client.get(path, params=params)
+
+    def fetch(path="/api/news", **params):
+        return asyncio.run(request(path, params))
+
+    def publish(day, key):
+        stamp = datetime.fromisoformat(day + "T12:10:20+08:00")
+        path = tmp_path / "parquet/cls" / stamp.strftime("%Y/%m/%Y%m%d.parquet")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.Table.from_pylist([dict(
+            id=key, published_at=stamp, level="B", title="新闻" + key, content="正文" + key,
+            source_channels=["all"], subject_refs_all=[], stock_refs_all=[],
+        )]), path)
+
+    return fetch, publish
+
+
+def test_archive_calendar_discovers_actual_months(archive_api):
+    fetch, publish = archive_api
+    publish("2021-04-17", "early")
+    publish("2026-01-25", "january")
+    publish("2026-11-25", "november")
+    calendar = fetch("/api/calendar").json()
+    assert [(m["month"], m["days"]) for m in calendar] == [
+        ("2021-04", [17]), ("2026-01", [25]), ("2026-11", [25]), ("2026-12", [16])]
+    assert not any(m["sample"] for m in calendar)
+    assert fetch(month="2021-04").json()["items"][0]["id"] == "early"
+    assert fetch(month="2026-11", day=25).json()["total"] == 1
+    assert fetch(month="2026-02", day=29).status_code == 422
+    assert fetch(month="2027-01").status_code == 422
+
+
+def test_february_only_serves_published_entries(archive_api):
+    fetch, publish = archive_api
+    publish("2026-01-25", "january")
+    publish("2026-02-01", "february")
+    page = fetch(month="2026-02").json()
+    assert page["total"] == 1 and page["items"][0]["id"] == "february"
+    assert page["items"][0]["sample_source"] is None
+    assert fetch("/api/news/february", month="2026-02").json()["article"]["body"] == "正文february"
+    assert fetch("/api/news/sample-2026-02-january", month="2026-02").status_code == 404
+    assert fetch("/api/options", month="2026-02").status_code == 200
+    publish("2026-02-28", "late")
+    assert fetch(month="2026-02").json()["total"] == 2
+    assert fetch("/api/calendar").json()[1]["days"] == [1, 28]
+
+
+def test_default_is_current_month_and_missing_day_is_not_copied(archive_api, monkeypatch):
+    fetch, publish = archive_api
+    publish("2026-01-25", "january")
+    publish("2026-12-14", "december")
+    class EmptyDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def execute(self, sql, params):
+            assert params[0] == date(2026, 12, 1)
+            assert params[2] == [date(2026, 12, 14)]
+            return self
+
+        def fetchone(self):
+            return (None,)
+
+    monkeypatch.setattr(live_reader, "connect", lambda role: EmptyDB())
+    assert fetch().json()["items"][0]["id"] == "december"
+    assert fetch(month="2026-12", day=15).json()["items"] == []
+    assert fetch("/api/news/december").status_code == 200
+
+
+def test_database_days_merge_with_real_archives(archive_api, monkeypatch):
+    fetch, publish = archive_api
+    publish("2026-11-25", "archived")
+    def extra_days(existing, current):
+        assert existing == {date(2026, 11, 25)}
+        return [date(2026, 11, 26), current]
+
+    monkeypatch.setattr(live_reader, "database_dates", extra_days)
+    assert fetch("/api/calendar").json() == [
+        {"month": "2026-11", "days": [25, 26], "sample": False},
+        {"month": "2026-12", "days": [16], "sample": False},
     ]
-    assert get(month="2026-01").json() == get().json()
-    assert get(month="2026-02").json()["total"] == 183 + 890 + 893
-    assert get(month="2026-02", day=28).json()["total"] == 0
-    assert get(month="2026-02", day=29).status_code == 422
-    assert get(month="2026-03").status_code == 422
-
-
-@pytest.mark.parametrize("day", [1, 2, 3])
-def test_calendar_samples_preserve_source_and_isolate_ids(get, day):
-    original = get(day=day + 24).json()
-    preview = get(month="2026-02", day=day).json()
-    assert original["counts"] == preview["counts"]
-    real = original["items"][0]
-    sample = preview["items"][0]
-    assert real["sample_source"] is None
-    assert sample["month"] == "2026-02" and sample["day"] == day
-    assert sample["sample_source"] == f"2026-01-{day + 24}"
-    assert real["id"] != sample["id"]
-    assert get(ids=sample["id"]).json()["total"] == 0
-    assert get(month="2026-02", ids=real["id"]).json()["total"] == 0
-    detail = get("/api/news/" + sample["id"]).json()
-    source = get("/api/news/" + real["id"]).json()
-    assert detail["article"]["body"] == source["article"]["body"]
-    assert all(item["month"] == "2026-02" for item in detail["related"])
-    assert all(item["month"] == "2026-01" for item in source["related"])
 
 
 def test_subject_union_counts_and_pages(get):

@@ -8,6 +8,7 @@ services:
       - "127.0.0.1:${CASTOR_THS_REDIS_PORT:-16379}:6379"
     secrets:
       - ths_redis
+      - ths_reader
     volumes:
       - redisdata:/data
     tmpfs:
@@ -20,6 +21,9 @@ services:
         password="$$(cat /run/secrets/ths_redis)"
         test -n "$$password"
         printf 'requirepass %s\n' "$$password" > /tmp/redis-auth.conf
+        reader="$$(cat /run/secrets/ths_reader)"
+        test -n "$$reader"
+        printf 'user web on >%s ~market:quotes:* ~market:status:quotes ~market:session:* +ping +hgetall +hget +get\n' "$$reader" >> /tmp/redis-auth.conf
         chown redis:redis /tmp/redis-auth.conf
         exec docker-entrypoint.sh redis-server /tmp/redis-auth.conf \
           --appendonly yes --appendfsync everysec --save "" \
@@ -35,6 +39,8 @@ services:
 secrets:
   ths_redis:
     file: ./.secrets/ths_redis
+  ths_reader:
+    file: ./.secrets/ths_reader
 
 volumes:
   redisdata:

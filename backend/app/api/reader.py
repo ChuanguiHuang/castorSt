@@ -9,30 +9,37 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import psycopg
 
+from backend.app.api.market import router as market_router
 from backend.app.collectors.cls.realtime import NOTIFICATIONS
 from backend.app.core.config import ROOT
-from backend.app.services.live_reader import LIVE_START, calendar_months, live_archive, today
+from backend.app.services.live_reader import calendar_months, live_archive, today
 from backend.app.services.reader import (
-    JANUARY, PREVIEW_MONTH, Archive, CalendarMonth, Channel, Detail, NewsPage, Options, Order,
-    january_archive,
+    Archive, CalendarMonth, Channel, Detail, NewsPage, Options, Order,
 )
 from scripts.local_db import connection_params
 
 
 app = FastAPI(title="CastorSt", docs_url=None, redoc_url=None)
+app.include_router(market_router)
 
 
 Month = Annotated[str, Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")]
 
 
-def archive(month: Month = JANUARY, day: int | None = Query(None, ge=1, le=31)):
+def reading_month(month: Month | None = None):
+    current = today().strftime("%Y-%m")
+    if month and not "0001-01" <= month <= current:
+        raise HTTPException(422, "该月不在阅读范围内")
+    return month or current
+
+
+ReadingMonth = Annotated[str, Depends(reading_month)]
+
+
+def archive(month: ReadingMonth, day: int | None = Query(None, ge=1, le=31)):
     if day and day > monthrange(*map(int, month.split("-")))[1]:
         raise HTTPException(422, "该月没有这个日期")
     try:
-        if month in (JANUARY, PREVIEW_MONTH):
-            return january_archive()
-        if not LIVE_START.isoformat()[:7] <= month <= today().isoformat()[:7]:
-            raise HTTPException(422, "该月不在本地阅读范围内")
         return live_archive(month, day)
     except psycopg.Error as exc:
         raise HTTPException(503, "实时数据库暂不可用，请检查本机 PostgreSQL") from exc
@@ -82,7 +89,7 @@ def options(source: Source) -> Options:
 
 @app.get("/api/news")
 def news(
-    source: Source, month: Month = JANUARY, day: int | None = Query(None, ge=1, le=31),
+    source: Source, month: ReadingMonth, day: int | None = Query(None, ge=1, le=31),
     channel: Channel = "all", order: Order = "featured",
     q: str = Query("", max_length=120),
     subject: list[str] | None = Query(None), stock: str | None = None, ids: str | None = None,
@@ -96,7 +103,7 @@ def news(
 @app.get("/api/news/{article_id}")
 def detail(source: Source, article_id: str) -> Detail:
     if article_id not in source.by_id:
-        raise HTTPException(404, "在本地预览中未找到这条电报")
+        raise HTTPException(404, "在所选月份未找到这条电报")
     return source.detail(article_id)
 
 

@@ -11,11 +11,10 @@ import pyarrow.parquet as pq
 
 from backend.app.collectors.cls.historical import SHANGHAI
 from backend.app.core.config import data_root
-from backend.app.services.reader import CALENDAR, COLUMNS, Archive, CalendarMonth, make_entry
+from backend.app.services.reader import COLUMNS, Archive, CalendarMonth, make_entry
 from scripts.local_db import connect
 
 
-LIVE_START = date(2026, 12, 1)
 _index_lock = Lock()
 
 
@@ -23,35 +22,57 @@ def today():
     return datetime.now(SHANGHAI).date()
 
 
-def month_files(month):
-    directory = data_root() / "parquet/cls" / month[:4] / month[5:]
-    return tuple(sorted(directory.glob(month.replace("-", "") + "[0-3][0-9].parquet")))
+def archive_dates(month=None):
+    root = data_root() / "parquet/cls"
+    folder = f"{month[:4]}/{month[5:]}" if month else "????/??"
+    current = today()
+    for path in root.glob(folder + "/????????.parquet"):
+        try:
+            day = datetime.strptime(path.stem, "%Y%m%d").date()
+        except ValueError:
+            continue
+        if day <= current and path.parent == root / day.strftime("%Y/%m"):
+            yield day, path
+
+
+def database_dates(archived, current):
+    # Probe only missing days via articles_time_idx, including partially backfilled months.
+    with connect("castor_reader") as db:
+        first = db.execute("""
+            SELECT (published_at AT TIME ZONE 'Asia/Shanghai')::date
+            FROM news.articles WHERE source='cls' ORDER BY published_at LIMIT 1
+        """).fetchone()
+        if not first:
+            return []
+        candidates = (first[0] + timedelta(days=i) for i in range((current - first[0]).days + 1))
+        gaps = [d for d in candidates if d not in archived]
+        if not gaps:
+            return []
+        return [d for (d,) in db.execute("""
+            SELECT d.day FROM unnest(%s::date[]) AS d(day)
+            CROSS JOIN LATERAL (
+                SELECT 1 FROM news.articles a WHERE a.source='cls'
+                AND a.published_at >= d.day AND a.published_at < d.day + 1 LIMIT 1
+            ) AS found
+        """, (gaps,))]
 
 
 def calendar_months():
     current = today()
-    days = defaultdict(set)
-    days[current.strftime("%Y-%m")].add(current.day)
-    first = LIVE_START
-    while first <= current:
-        month = first.strftime("%Y-%m")
-        for path in month_files(month):
-            days[month].add(int(path.stem[-2:]))
-        first = (first + timedelta(days=32)).replace(day=1)
+    available = {day for day, _ in archive_dates()}
     try:
-        with connect("castor_reader") as db:
-            for (day,) in db.execute("""
-                SELECT DISTINCT (published_at AT TIME ZONE 'Asia/Shanghai')::date
-                FROM news.articles WHERE source='cls' AND published_at >= %s AND published_at < %s
-            """, (LIVE_START, current + timedelta(days=1))):
-                days[day.strftime("%Y-%m")].add(day.day)
+        available.update(database_dates(available, current))
     except (psycopg.OperationalError, OSError):
         # The calendar and historical files remain usable without a running database.
         pass
-    return [*CALENDAR, *(CalendarMonth(month=m, days=sorted(days[m])) for m in sorted(days))]
+    available.add(current)  # Today's live feed is selectable even before the first article.
+    days = defaultdict(list)
+    for day in sorted(available):
+        days[day.strftime("%Y-%m")].append(day.day)
+    return [CalendarMonth(month=m, days=values) for m, values in days.items()]
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=1)
 def archived_entries(files):
     entries = []
     for path in files:
@@ -85,7 +106,7 @@ LIVE_ROWS = """
 """ + WHERE_OPEN
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=1)
 def _snapshot(month, files, bounds, revision):
     # Each new revision builds an immutable snapshot. Readers never see a partial update.
     live = []
@@ -100,12 +121,16 @@ def _snapshot(month, files, bounds, revision):
 def live_archive(month, day=None):
     start = date.fromisoformat(month + "-01")
     end = (start + timedelta(days=32)).replace(day=1)
-    files = month_files(month)
-    closed = [datetime.strptime(path.stem, "%Y%m%d").date() for path in files]
+    archived = sorted(archive_dates(month))
+    files = tuple(path for _, path in archived)
+    closed = [day for day, _ in archived]
     # Skip only the archived prefix. Gaps later in the month can still have live rows.
     while start in closed:
         start += timedelta(days=1)
     bounds = start, end, tuple(closed)
+    if start == end:
+        with _index_lock:
+            return _snapshot(month, files, bounds, None)
     try:
         with connect("castor_reader") as db:
             # Bound the scan by publication time before MAX. Otherwise an empty window

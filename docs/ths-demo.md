@@ -16,11 +16,27 @@ docker --context orbstack compose -f compose.market.yaml up -d --wait redis
 .venv/bin/python -E -s -B -u -m scripts.collect_ths
 ```
 
-`--prepare` 只在文件缺失时生成 `.secrets/ths_redis` 和
+`--prepare` 只在文件缺失时生成 `.secrets/ths_redis`、只读账号密码 `.secrets/ths_reader` 和
 `data/config/watchlist.json`。Redis 绑定本机 127.0.0.1，默认端口 16379。
 默认的 `data` 目录跟随项目已有的 `CASTOR_DATA_ROOT` 配置。
 运行无参数命令后，Ctrl+C 可结束采集。只有该进程在运行时才会自动执行盘后任务。
 多次启动时，数据目录中的文件锁会阻止第二个采集器写入。
+
+## 在本机 Web 查看自选
+
+从旧版采集 Demo 升级时，先重新执行上面的 `--prepare` 和 Redis 启动命令，补齐只读账号。
+保持采集器运行，再在另一个终端执行 `./bin/castor_st --restart web` 构建前后端。
+打开 [我的自选](http://127.0.0.1:5173/#/watchlist)。如果修改过前端端口，使用配置的端口。
+
+“添加股票”支持中文名和代码。批量导入接受逗号、空格、换行分隔的六位代码或完整代码。
+“管理自选”支持拖动、上下移动和移除，保存时校验版本并原子替换配置文件。
+盘中下一轮采集会读取新配置，休市时新加入的股票显示等待行情。
+点击表头依次切换两种排序并恢复自选顺序，手机上点股票名称可展开更多字段。
+
+在只读凭据和本机行情网络都存在时，`scripts/compose.sh` 加载 `compose.market-web.yaml`。
+Web 后端通过只读账号访问 Redis，通过独立挂载写入自选配置，证券搜索使用 Compose 密钥。
+接口仅供本机同源页面使用。盘中页面每 2 秒读取当日快照，其他时段每 15 秒检查状态。
+打开页面不会启动采集器或直接请求上游报价。前端筛选只匹配当前自选。
 
 ## 自选列表及查看
 
@@ -56,7 +72,8 @@ docker --context orbstack compose -f compose.market.yaml up -d --wait redis
 
 Redis 中 `market:quotes:YYYYMMDD` 是按代码覆盖的 Hash，`market:limit_up:YYYYMMDD` 和
 `market:limit_down:YYYYMMDD` 是完整 JSON。`market:status:quotes` 和 `market:status:pools`
-记录最近一轮状态。五个键在次日零点过期。Redis 开启 AOF 每秒同步，写入独立数据卷，
+记录最近一轮状态。`market:session:YYYYMMDD` 保存交易日判断。这些键在次日零点过期。
+Redis 开启 AOF 每秒同步，写入独立数据卷，
 异常断电可能损失最近的写入。AOF 重写前可能包含旧操作，不提供行情历史查询。
 部分个股缺失、时间戳或成交量回退时保留该股上次有效值并标记异常。
 股票池逐页校验数量、页码及重复代码，完整后再替换。上游时间戳不能独立证明数据新鲜。

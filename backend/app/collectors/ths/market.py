@@ -21,9 +21,10 @@ CODE = re.compile(r"[0-9]{6}\.(SH|SZ|BJ)")
 
 def prepare():
     PASSWORD.parent.mkdir(mode=0o700, exist_ok=True)
-    if not PASSWORD.exists():
-        with os.fdopen(os.open(PASSWORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
-            out.write(secrets.token_hex(32) + "\n")
+    for secret in (PASSWORD, PASSWORD.with_name("ths_reader")):
+        if not secret.exists():
+            with os.fdopen(os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+                out.write(secrets.token_hex(32) + "\n")
     path = data_root() / "config/watchlist.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():

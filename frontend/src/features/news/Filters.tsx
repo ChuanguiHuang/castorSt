@@ -14,10 +14,9 @@ const sorting: Record<Order, string> = { featured: '重大置顶', newest: '时�
 
 export function DatePicker({ filters, months, change }: Props & { months: CalendarMonth[] }) {
   const [open, setOpen] = useState(false)
-  const sample = months.find(m => m.month === filters.month)?.sample
   return <Menu label="选择日期" open={open} onOpenChange={setOpen}
     trigger={<Button size="sm" title="选择日期" className="px-1">
-      {sample ? <span className="sample-tag">示例</span> : <CalendarDays size={15}/>}
+      <CalendarDays size={15}/>
       {dayLabel(filters.month, filters.day)}<ChevronDown size={14}/>
     </Button>}>
     <Calendar filters={filters} months={months} select={date => {

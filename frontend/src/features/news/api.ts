@@ -1,7 +1,7 @@
 export type Channel = 'all' | 'red' | 'announcement' | 'watch' | 'hk_us' | 'fund' | 'remind'
 export type Ref = { id: string, name: string }
 export type Options = { subjects: Ref[], stocks: Ref[] }
-export type CalendarMonth = { month: string, days: number[], sample: boolean }
+export type CalendarMonth = { month: string, days: number[] }
 export type Order = 'featured' | 'newest' | 'oldest'
 export type Filters = {
   channel: Channel
@@ -18,7 +18,6 @@ export type Headline = {
   id: string
   month: string
   day: number
-  sample_source: string | null
   time: string
   title: string
   preview: string

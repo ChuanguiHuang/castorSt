@@ -11,13 +11,15 @@ import { DatePicker, FilterBar } from './Filters'
 import { NewsList } from './NewsList'
 import { ArticleView } from './ArticleView'
 import { todayInShanghai, useLiveNews } from './live'
+import { Market } from '../market/Market'
 
 const initial: Filters = { channel: 'all', ...todayInShanghai(), q: '', order: 'newest', saved: false, subjects: [] }
 
 export function Reader() {
+  const [lastView, rememberView] = usePreference<'news' | 'watchlist'>('view', 'news')
+  const [market, setMarket] = useState(() => location.hash ? location.hash === '#/watchlist' : lastView === 'watchlist')
   const [theme, setTheme] = usePreference<Theme>('theme', 'light')
   const archiveSaved = usePreference<string[]>('saved.202601', [])
-  const sampleSaved = usePreference<string[]>('saved.sample', [])
   const liveSaved = usePreference<string[]>('saved.live', [])
   const { today, status } = useLiveNews()
   const lastDay = useRef(today)
@@ -40,16 +42,17 @@ export function Reader() {
 
   const calendar = useQuery({
     queryKey: ['calendar'], queryFn: ({ signal }) => get<CalendarMonth[]>('/api/calendar', signal),
+    staleTime: 60000, refetchInterval: 60000,
   })
   const months = calendar.data ?? []
-  const sample = months.find(m => m.month === filters.month)?.sample
-  const [saved, setSaved] = sample ? sampleSaved : filters.month === '2026-01' ? archiveSaved : liveSaved
+  const [saved, setSaved] = filters.month === '2026-01' ? archiveSaved : liveSaved
   const isToday = filters.month === today.month && filters.day === today.day && !filters.saved
   const updating = isToday || (filters.month === today.month && !filters.day && !filters.saved)
   const url = newsUrl(filters, target, saved)
   const query = useQuery({
     queryKey: ['news', filters.month, filters.day, url],
     queryFn: ({ signal }) => get<Page>(url, signal),
+    staleTime: 60000,
   })
   const pending = held && query.data ? Math.max(0, query.data.total - held.total) : 0
   const page = pending ? held : query.data
@@ -63,7 +66,21 @@ export function Reader() {
     updating && typeof selection === 'string' ? selection : page?.items[index]?.id)
   const isSaved = !!id && saved.includes(id)
   const title = filters.saved ? '我的收藏' : channels.find(c => c.value === filters.channel)?.label
-  const showSide = !narrow && !collapsed && !focus
+  const showSide = !narrow && !collapsed && (market || !focus)
+
+  useEffect(() => {
+    function navigate() {
+      setMarket(location.hash === '#/watchlist')
+      setDrawer(false)
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
+
+  useEffect(() => {
+    rememberView(market ? 'watchlist' : 'news')
+    document.title = market ? 'CastorSt · 我的自选' : 'CastorSt · 财联社电报'
+  }, [market, rememberView])
 
   function goTo(next: number, item = 0) {
     hold(undefined)
@@ -145,6 +162,7 @@ export function Reader() {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (market) return
       if (e.defaultPrevented || e.isComposing || drawer || document.querySelector('[role="dialog"]')) return
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -167,10 +185,13 @@ export function Reader() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  if (calendar.error) return <Notice error={calendar.error} retry={calendar.refetch}/>
-
   const side = <Sidebar filters={filters} months={months} counts={page?.counts ?? {}} savedCount={saved.length}
-    theme={theme} setTheme={setTheme} change={change} close={() => narrow ? setDrawer(false) : collapse(true)}/>
+    theme={theme} setTheme={setTheme} market={market}
+    showMarket={() => { location.hash = '/watchlist'; setDrawer(false) }}
+    change={patch => {
+      if (market) location.hash = '/news'
+      change(patch)
+    }} close={() => narrow ? setDrawer(false) : collapse(true)}/>
 
   const list = <section className="list-pane" aria-label="频道内容">
     <header className="feed-bar">
@@ -223,7 +244,9 @@ export function Reader() {
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>}
-    {mobile ? <><div hidden={reading} className="size-full">{list}</div>{reading && detail}</> :
+    {market ? <Market showSide={showSide} narrow={narrow} openMenu={() => narrow ? setDrawer(true) : collapse(false)}/> :
+      calendar.error && !calendar.data ? <Notice error={calendar.error} retry={calendar.refetch}/> :
+      mobile ? <><div hidden={reading} className="size-full">{list}</div>{reading && detail}</> :
       <PanelGroup direction="horizontal" autoSaveId="castorst.reader.layout">
         <Panel id="feed" order={1} defaultSize={38} minSize={31} maxSize={52} className={focus ? 'hidden' : ''}>{list}</Panel>
         {!focus && <PanelResizeHandle className="splitter" aria-label="调整列表宽度"/>}

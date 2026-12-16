@@ -99,13 +99,9 @@ time, .nav-row span, .pagination, .position, .days { font-variant-numeric: tabul
 .side-scroll .calendar { margin: auto 6px 0; border-top: 1px solid var(--rule); padding-top: 19px; }
 .calendar { font-size: 13px; }
 .calendar-head { display: flex; align-items: center; gap: 2px; }
-.calendar-head h3 { min-width: 68px; text-align: center; font-weight: 600; }
+.calendar-head select { min-width: 0; cursor: pointer; font-weight: 600; }
+.calendar-head select:focus-visible { outline: 2px solid var(--accent-text); }
 .calendar-head .month { margin-left: auto; }
-.calendar-note { font-size: 11px; margin-top: 9px; text-align: center; color: var(--slate); }
-.sample-tag {
-  padding: 2px 6px; border-radius: 5px; font-size: 11px; color: var(--gold-text);
-  background: color-mix(in srgb, var(--gold) 18%, transparent); white-space: nowrap;
-}
 .month { display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--accent-text); font-size: 12px; padding: 3px 5px; border-radius: 5px; }
 .month:hover, .month[aria-pressed=true] { background: var(--accent-soft); }
 .days { display: grid; grid-template-columns: repeat(7,1fr); justify-items: center; row-gap: 3px; margin-top: 12px; }
