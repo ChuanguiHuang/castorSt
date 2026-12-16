@@ -8,6 +8,10 @@
 }
 :root[data-theme=dark] :is(.market-workspace, .watch-editor) { --gain: #ff8385; --loss: #54d4a7; }
 .market-workspace { display: flex; flex: 1; min-width: 0; flex-direction: column; height: 100%; }
+.market-login { display: grid; gap: 14px; margin: auto; width: min(330px, 88%); font-size: 14px; }
+.market-login h2 { font-size: 21px; font-weight: 650; }
+.market-login p { color: var(--slate); }
+.market-login .market-search, .market-login .market-primary { width: 100%; height: 40px; }
 .market-workspace .up { color: var(--gain); }
 .market-workspace .down { color: var(--loss); }
 .market-header, .market-session, .market-actions, .market-toolbar, .market-breadth, .market-breadth div,

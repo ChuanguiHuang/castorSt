@@ -103,7 +103,7 @@ export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, 
       <nav aria-label="行情与财联社频道">
         <h2>市场行情</h2>
         <button className="nav-row" aria-pressed={market} onClick={showMarket}>
-          <Star size={17} fill={market ? 'currentColor' : 'none'}/>我的自选<span>{watchlist.data?.stocks.length}</span>
+          <Star size={17} fill={market ? 'currentColor' : 'none'}/>我的自选<span>{!watchlist.isError && watchlist.data?.stocks.length}</span>
         </button>
         <div className="side-rule"/>
         <h2>财联社频道</h2>

@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 import psycopg
 
 from backend.app.api.market import router as market_router
+from backend.app.api.market_access import session_router
 from backend.app.collectors.cls.realtime import NOTIFICATIONS
 from backend.app.core.config import ROOT
 from backend.app.services.live_reader import calendar_months, live_archive, today
@@ -21,6 +22,7 @@ from scripts.local_db import connection_params
 
 app = FastAPI(title="CastorSt", docs_url=None, redoc_url=None)
 app.include_router(market_router)
+app.include_router(session_router)
 
 
 Month = Annotated[str, Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")]

@@ -1,23 +1,13 @@
-"""Local single-user endpoints. Never proxy arbitrary upstream requests."""
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+"""Single-user endpoints. Never proxy arbitrary upstream requests."""
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.api.market_access import require_session
 from backend.app.collectors.ths.client import DataError
 from backend.app.services import market_reader, watchlist
 
 
-def local_request(request: Request, response: Response):
-    response.headers["Cache-Control"] = "no-store"
-    origin = request.headers.get("origin")
-    if (request.url.hostname not in ("localhost", "127.0.0.1", "::1")
-            or request.headers.get("sec-fetch-site") not in (None, "same-origin")
-            or (origin and origin != f"{request.url.scheme}://{request.url.netloc}")
-            or (request.method == "PUT" and not origin)
-            or request.headers.get("x-castorst") != "watchlist"):
-        raise HTTPException(403, "请从本机 CastorSt 页面操作")
-
-
-router = APIRouter(prefix="/api/market", dependencies=[Depends(local_request)])
+router = APIRouter(prefix="/api/market", dependencies=[Depends(require_session)])
 
 
 class WatchlistEdit(BaseModel):
@@ -42,8 +32,8 @@ def run(operation, *args):
 
 
 @router.get("/quotes")
-def quotes():
-    return run(market_reader.quotes)
+def quotes(public: bool = Depends(require_session)):
+    return {**run(market_reader.quotes), "public": public}
 
 
 @router.get("/watchlist")

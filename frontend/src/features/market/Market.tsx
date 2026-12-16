@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDownRight, ArrowUpRight, ListFilter, Menu, Minus, PanelLeftOpen, Plus, RefreshCw, Search, Star, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ListFilter, LockKeyhole, LogOut, Menu, Minus, PanelLeftOpen, Plus, RefreshCw, Search, Star, X } from 'lucide-react'
 import { Button, Notice } from '../../components/ui/controls'
-import { getQuotes, phases, type Quotes } from './api'
+import { getQuotes, login, logout, needsLogin, phases, type Quotes } from './api'
 import { QuotesTable } from './Quotes'
 import { WatchlistEditor } from './WatchlistEditor'
 import './market.css'
@@ -31,6 +31,37 @@ function Breadth({ rows }: Pick<Quotes, 'rows'>) {
 
 type Props = { narrow: boolean, showSide: boolean, openMenu: () => void }
 
+function MarketLogin({ onLogin }: { onLogin: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <form className="market-login" onSubmit={async event => {
+    event.preventDefault()
+    const code = String(new FormData(event.currentTarget).get('code')).trim()
+    if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
+      setError('请粘贴完整的自选访问码')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await login(code)
+      await onLogin()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '暂时无法登录，请重试')
+    } finally { setBusy(false) }
+  }}>
+    <LockKeyhole size={25} className="text-primary"/>
+    <h2>登录我的自选</h2>
+    <p>输入访问码，查看实时行情并管理自选股票。</p>
+    <label className="market-search">
+      <input type="password" name="code" aria-label="自选访问码" placeholder="自选访问码"
+        autoComplete="current-password" required disabled={busy}/>
+    </label>
+    {error && <span role="alert" className="text-hot">{error}</span>}
+    <button className="market-primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
+  </form>
+}
+
 export function Market({ narrow, showSide, openMenu }: Props) {
   const client = useQueryClient()
   const [term, setTerm] = useState('')
@@ -40,9 +71,10 @@ export function Market({ narrow, showSide, openMenu }: Props) {
   const query = useQuery({
     queryKey: quoteKey, queryFn: ({ signal }) => getQuotes(signal), staleTime: 0,
     retry: false, refetchOnWindowFocus: 'always',
-    refetchInterval: q => q.state.data?.phase === 'live' ? 2000 : 15000,
+    refetchInterval: q => needsLogin(q.state.error) ? false : q.state.data?.phase === 'live' ? 2000 : 15000,
   })
-  const data = query.data
+  const locked = needsLogin(query.error)
+  const data = locked ? undefined : query.data
   useEffect(() => {
     if (!data) return
     if (data.state !== 'offline') last.current = data
@@ -58,6 +90,18 @@ export function Market({ narrow, showSide, openMenu }: Props) {
     setEdit(undefined)
     setTerm('')
   }
+  async function resetSession() {
+    last.current = undefined
+    setTerm('')
+    setEdit(undefined)
+    await client.resetQueries({ queryKey: ['market'] })
+  }
+  async function signOut() {
+    try {
+      await logout()
+      await resetSession()
+    } catch { setMessage('退出失败，请稍后重试') }
+  }
   const offline = data?.state === 'offline' || query.isError
   const oldDay = data && data.day !== dateInShanghai.format(Date.now())
   const cached = last.current
@@ -68,7 +112,7 @@ export function Market({ narrow, showSide, openMenu }: Props) {
   const source = Math.max(0, ...rows.map(row => row.source_time ?? 0))
   const late = data?.state === 'error' || rows.some(row => row.stale)
   const phase = oldDay ? 'unknown' : data?.phase ?? 'unknown'
-  const status = offline ? '连接异常' : late ? '行情延迟' : phases[phase]
+  const status = locked ? '待登录' : offline ? '连接异常' : late ? '行情延迟' : phases[phase]
   const add = <button className="market-primary" disabled={!data} onClick={() => setEdit('add')}>
     <Plus size={17}/>添加股票
   </button>
@@ -83,13 +127,14 @@ export function Market({ narrow, showSide, openMenu }: Props) {
           {source > 0 && ' ' + timeInShanghai.format(source)}</time>
         <Button title="刷新行情" className="size-6" onClick={() => void query.refetch()}><RefreshCw size={13}/></Button>
       </div>
-      <div className="market-actions">
+      {!locked && <div className="market-actions">
         <Button variant="outline" size="sm" disabled={!data} onClick={() => setEdit('manage')}>
           <ListFilter size={16}/>管理自选</Button>
         {add}
-      </div>
+      </div>}
     </header>
-    {!data ? query.error ? <Notice error={query.error} retry={query.refetch}/> :
+    {locked ? <MarketLogin onLogin={resetSession}/> :
+      !data ? query.error ? <Notice error={query.error} retry={query.refetch}/> :
       <div className="loading">正在读取自选…</div> :
       <>
         <div className="market-toolbar">
@@ -109,9 +154,10 @@ export function Market({ narrow, showSide, openMenu }: Props) {
             <h2>{oldDay ? '等待今日行情' : rows.length ? '未找到匹配的自选' : '还没有自选股票'}</h2>
             {rows.length ? <button onClick={() => setTerm('')}>清除筛选</button> : !oldDay && add}
           </div>}
-        {!!rows.length && <footer className="market-source">
+        {(!!rows.length || data.public) && <footer className="market-source">
           <span>{term && '匹配 ' + visible.length + ' 只 · '}共 {rows.length} 只</span>
           <span>同花顺行情 · 北京时间</span>
+          {data.public && <Button size="sm" onClick={() => void signOut()}><LogOut size={14}/>退出登录</Button>}
         </footer>}
         {edit && <WatchlistEditor initial={data} mode={edit} close={() => setEdit(undefined)}
           reload={reload} saved={async count => {

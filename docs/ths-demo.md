@@ -35,8 +35,42 @@ docker --context orbstack compose -f compose.market.yaml up -d --wait redis
 
 在只读凭据和本机行情网络都存在时，`scripts/compose.sh` 加载 `compose.market-web.yaml`。
 Web 后端通过只读账号访问 Redis，通过独立挂载写入自选配置，证券搜索使用 Compose 密钥。
-接口仅供本机同源页面使用。盘中页面每 2 秒读取当日快照，其他时段每 15 秒检查状态。
+默认仅允许本机同源页面访问。盘中页面每 2 秒读取当日快照，其他时段每 15 秒检查状态。
 打开页面不会启动采集器或直接请求上游报价。前端筛选只匹配当前自选。
+
+## 通过 HTTPS 访问自选
+
+仅在使用 HTTPS 反向代理时启用。保留前后端端口的回环绑定，外层 Nginx
+将 HTTP 重定向到 HTTPS，并使用 `proxy_set_header Host $host` 和
+`proxy_set_header X-Forwarded-Proto $scheme` 覆盖客户端提供的值。
+当前端口为标准 HTTPS 端口时，服务器 `.env` 的配置示例如下。
+
+```dotenv
+CASTOR_MARKET_ORIGINS=https://stocks.example.com
+CASTOR_MARKET_ACCESS_SHA256=
+```
+
+多个完整来源用逗号分隔，不加路径或末尾斜杠。访问码必须由
+`secrets.token_urlsafe(32)` 随机生成，不能使用人工口令或同花顺 Key。
+在自己的电脑上运行以下命令一次，它只输出需要填入服务器的校验值。
+
+```bash
+umask 077
+mkdir -p .secrets
+.venv/bin/python -B - <<'PY'
+import hashlib, secrets
+code = secrets.token_urlsafe(32)
+with open(".secrets/market_web_access", "x") as f:
+    f.write(code)
+print("CASTOR_MARKET_ACCESS_SHA256=" + hashlib.sha256(code.encode()).hexdigest())
+PY
+```
+
+更新服务器配置后重建 Web 后端容器。访问公网自选页时粘贴本机文件中的访问码，
+行情、自选列表、股票搜索和保存均需登录。登录持续 12 小时。当前单进程后端
+最多保留 16 个会话，退出会注销该会话，重启会注销全部会话。
+轮换时使用新文件生成新码，替换服务器校验值并重建后端。
+新闻访问方式和本机 SSH 转发入口保持不变。
 
 ## 自选列表及查看
 

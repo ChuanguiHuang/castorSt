@@ -2,13 +2,16 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from hashlib import sha256
 import json
+import secrets
 from threading import Barrier
 
 import httpx
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
+from backend.app.api import market_access
 from backend.app.api.reader import app
 from backend.app.collectors.ths.market import Market, SH, codes_from
 from backend.app.services import market_reader, watchlist
@@ -77,6 +80,82 @@ def test_invalid_and_cross_origin_never_modify_config(web):
                     {"Sec-Fetch-Site": "cross-site"}, {"Host": "elsewhere.invalid:5173"}):
         assert web.put(URL, headers=headers, json={**original, "stocks": []}).status_code == 403
     assert web.get(URL).json() == original
+
+
+PUBLIC = "https://stocks.example.test"
+SESSION = "/api/market/session"
+
+
+@pytest.fixture
+def access(web, monkeypatch):
+    code = secrets.token_urlsafe(32)
+    monkeypatch.setenv("CASTOR_MARKET_ORIGINS", f"https://other.example.test, {PUBLIC}")
+    monkeypatch.setenv("CASTOR_MARKET_ACCESS_SHA256", sha256(code.encode()).hexdigest())
+    monkeypatch.setattr(market_access, "_sessions", {})
+    return {"X-Forwarded-Proto": "https", "Origin": PUBLIC, "X-CastorSt": "watchlist",
+            "Sec-Fetch-Site": "same-origin", "Authorization": f"Bearer {code}"}
+
+
+def test_public_watchlist_login_edit_logout(web, access, monkeypatch):
+    monkeypatch.setattr(market_reader, "quotes", lambda: {"rows": [], "state": "ok"})
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url=PUBLIC, headers=access) as client:
+            original = watchlist.watchlist()
+            for url in (URL, "/api/market/quotes", "/api/market/search?q=000858"):
+                assert (await client.get(url)).status_code == 401
+            assert (await client.put(URL, json={**original, "stocks": []})).status_code == 401
+            assert watchlist.watchlist() == original
+            bad = await client.post(SESSION, headers={"Authorization": "Bearer " + secrets.token_urlsafe(32)})
+            assert bad.status_code == 401 and not client.cookies
+            result = await client.post(SESSION)
+            assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+            assert all(s in result.headers["set-cookie"] for s in
+                       ("__Host-", "HttpOnly", "Secure", "SameSite=strict", "Path=/", "Max-Age=43200"))
+            del client.headers["Authorization"]
+            cookie = client.cookies[market_access.COOKIE]
+            assert (await client.get("/api/market/quotes")).json()["public"] is True
+            assert (await client.get(URL)).json() == original
+            assert (await client.get("/api/market/search?q=000858")).json()[0]["thscode"] == C
+            edit = {**original, "stocks": [C, A]}
+            for headers in ({"Origin": "https://other.example.test"}, {"Origin": ""},
+                            {"Sec-Fetch-Site": "cross-site"}, {"X-CastorSt": ""}):
+                assert (await client.put(URL, json=edit, headers=headers)).status_code == 403
+            assert watchlist.watchlist() == original
+            assert (await client.put(URL, json=edit)).json()["stocks"] == [C, A]
+            assert (await client.put(URL, json=edit)).status_code == 409
+            assert (await client.delete(SESSION)).status_code == 200 and not client.cookies
+            client.cookies.set(market_access.COOKIE, cookie)
+            assert (await client.get(URL)).status_code == 401
+
+    asyncio.run(scenario())
+    assert web.get(URL).json()["stocks"] == [C, A]
+
+
+def test_proxy_origin_and_session_expiry(web, access, monkeypatch):
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url=PUBLIC, headers=access) as client:
+            for headers in ({"Host": "outside.example.test"}, {"Host": "localhost"},
+                            {"X-Forwarded-Proto": "http"}, {"X-Forwarded-Proto": "https,http"},
+                            {"Origin": "null"}):
+                assert (await client.post(SESSION, headers=headers)).status_code == 403
+            del client.headers["Origin"]
+            assert (await client.post(SESSION)).status_code == 403
+            assert (await client.post(SESSION, headers={"Origin": PUBLIC})).status_code == 200
+            assert (await client.get(URL)).status_code == 200
+            monkeypatch.setattr(market_access, "monotonic", lambda: float("inf"))
+            assert (await client.get(URL)).status_code == 401
+            monkeypatch.delenv("CASTOR_MARKET_ACCESS_SHA256")
+            assert (await client.post(SESSION, headers={"Origin": PUBLIC})).status_code == 503
+            monkeypatch.delenv("CASTOR_MARKET_ORIGINS")
+            assert (await client.get(URL)).status_code == 403
+
+    asyncio.run(scenario())
+    assert web.get(URL, headers={"X-Forwarded-Proto": "https"}).status_code == 403
+    assert web.get(URL, headers={"X-Forwarded-For": "192.0.2.1"}).status_code == 403
+    assert web.get(URL).status_code == 200
 
 
 def test_concurrent_edits_only_one_wins(web):
