@@ -6,6 +6,8 @@ import json
 from time import sleep
 from uuid import uuid4
 
+from psycopg.errors import LockNotAvailable
+
 from ...database.news import save_page
 from .client import MAX_COUNT
 from .historical import SHANGHAI, day_bounds
@@ -15,6 +17,7 @@ from .parser import fingerprint, stable_payload, timestamp
 LOCK = 1357902469
 PREFIX = "clsRealtime:"
 NOTIFICATIONS = "castor_cls_news"
+WRITE_RETRIES = 20
 
 
 def incremental_pages(client, channel, category, until, since, count, previous):
@@ -71,6 +74,23 @@ def incremental_pages(client, channel, category, until, since, count, previous):
         sleep(0.2)
 
 
+def _save_realtime_page(db, page, batch):
+    # Both collectors upsert articles before touching shared subject rows.
+    # Yield to an active writer before taking any row locks. Never sleep in the transaction.
+    for attempt in range(WRITE_RETRIES + 1):
+        if attempt:
+            sleep(0.1)
+        try:
+            with db.transaction():
+                if page.rows:
+                    db.execute("LOCK TABLE news.articles IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+                return save_page(db, page, batch, mode="realtime")
+        except LockNotAvailable:
+            if not attempt:
+                print(page.channel, "新闻表正在写入，实时采集退让重试", flush=True)
+    return None
+
+
 def collect_channel(db, client, channel, category, until, count, previous, batch):
     key = PREFIX + channel
     with db.transaction():
@@ -81,8 +101,10 @@ def collect_channel(db, client, channel, category, until, count, previous, batch
     seen = {}
     observations = 0
     for page, changes in incremental_pages(client, channel, category, until, since, count, previous):
-        with db.transaction():
-            result = save_page(db, page, batch, mode="realtime")
+        result = _save_realtime_page(db, page, batch)
+        if result is None:
+            print(channel, "写入仍繁忙，保留原断点，下一轮补采", flush=True)
+            return observations, False
         observations += result.observations
         if result.status != "success":
             print(channel, page.error or f"{result.rejected} 条异常，保留原断点", flush=True)

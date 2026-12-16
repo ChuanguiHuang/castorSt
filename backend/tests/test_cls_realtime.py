@@ -62,6 +62,54 @@ def test_stalled_boundary_fails_without_advancing():
     assert pages[-1][0].error and "停滞" in pages[-1][0].error
 
 
+def test_realtime_yields_and_retries_same_page(monkeypatch):
+    monkeypatch.setattr(realtime, "PREFIX", "test:" + uuid4().hex)
+    feed = Feed([60, -1])
+    waits = []
+    with connect("castor_app") as history, connect("castor_app") as db, db.transaction(force_rollback=True):
+        history.execute("LOCK TABLE news.articles IN ROW EXCLUSIVE MODE")
+
+        def release_writer(seconds):
+            waits.append(seconds)
+            assert history.execute("SELECT 1").fetchone() == (1,)
+            history.rollback()
+
+        monkeypatch.setattr(realtime, "sleep", release_writer)
+        assert realtime.collect_channel(db, feed, "all", "", START + 90, 20, {}, uuid4()) == (1, True)
+        assert waits == [0.1]
+        assert feed.requests == [(START + 90, 20)]
+        with connect("castor_reader") as reader:
+            reader.execute("SET LOCAL lock_timeout = '500ms'")
+            reader.execute("SELECT 1 FROM news.articles LIMIT 1")
+
+
+def test_realtime_busy_writer_preserves_checkpoint_and_cache(monkeypatch):
+    monkeypatch.setattr(realtime, "PREFIX", "test:" + uuid4().hex)
+    waits = []
+    monkeypatch.setattr(realtime, "sleep", waits.append)
+    feed = Feed([60, -1])
+    cache = {}
+    key = realtime.PREFIX + "all"
+    with connect("castor_app") as history, connect("castor_app") as db, db.transaction(force_rollback=True):
+        db.execute("""
+            INSERT INTO system.checkpoints (checkpoint_key, channel_code, fetch_mode, cursor_time)
+            VALUES (%s, 'all', 'realtime', %s)
+        """, (key, START + 150))
+        history.execute("LOCK TABLE news.articles IN ROW EXCLUSIVE MODE")
+        batch = uuid4()
+        assert realtime.collect_channel(db, feed, "all", "", START + 180, 20, cache, batch) == (0, False)
+        assert len(waits) == realtime.WRITE_RETRIES
+        assert not cache
+        assert not db.execute("SELECT 1 FROM system.crawl_tasks WHERE batch_id=%s", (batch,)).fetchone()
+        assert db.execute("SELECT cursor_time FROM system.checkpoints WHERE checkpoint_key=%s",
+                          (key,)).fetchone() == (START + 150,)
+        history.rollback()
+        assert realtime.collect_channel(db, feed, "all", "", START + 195, 20, cache, uuid4()) == (1, True)
+        assert cache
+        assert db.execute("SELECT cursor_time FROM system.checkpoints WHERE checkpoint_key=%s",
+                          (key,)).fetchone() == (START + 195,)
+
+
 def test_replay_revision_and_failed_checkpoint(monkeypatch):
     monkeypatch.setattr(realtime, "PREFIX", "test:" + uuid4().hex)
     monkeypatch.setattr(realtime, "sleep", lambda _: None)
