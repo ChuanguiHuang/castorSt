@@ -10,3 +10,8 @@ pydantic>=2,<3
 pydantic-settings>=2,<3
 python-dotenv>=1,<2
 pytest>=8
+
+# Local news reader and API tests
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+httpx>=0.28,<1

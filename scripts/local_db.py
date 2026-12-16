@@ -33,14 +33,21 @@ def prepare():
     print("Project configuration and credentials are present.")
 
 
-def connect(role):
+def connection_params(role):
     if role not in ROLES:
         raise ValueError("Unknown project role")
+    if role in ("castor_app", "castor_reader") and os.getenv("CASTOR_IN_COMPOSE") == "1":
+        return dict(host="postgres", port=5432, dbname="castor_st", user=role,
+                    password=(Path("/run/secrets") / role).read_text().strip(), connect_timeout=5)
     port = os.environ.get("CASTOR_DB_PORT") or dotenv_values(ROOT / ".env")["CASTOR_DB_PORT"]
-    return psycopg.connect(
+    return dict(
         host="127.0.0.1", hostaddr="127.0.0.1", port=int(port), dbname="castor_st",
         user=role, password=(SECRETS / role).read_text().strip(), connect_timeout=5,
     )
+
+
+def connect(role):
+    return psycopg.connect(**connection_params(role))
 
 
 def initialize():

@@ -23,7 +23,7 @@ def commands(monkeypatch):
         assert cmd[:2] == ["sh", "scripts/compose.sh"]
         args = cmd[2:]
         calls.append(args)
-        services = ["web", "clsTelegraph", "postgres"]
+        services = ["frontend", "backend", "clsTelegraph", "postgres"]
         output = ""
         if args[0] == "config":
             output = "\n".join(services)
@@ -43,8 +43,33 @@ def invoke(*args):
 
 def test_status_order(commands, capsys):
     invoke("--status")
-    assert capsys.readouterr().out == "web active\nclsTelegraph active\npostgreSQL active\n"
+    assert capsys.readouterr().out == (
+        "web\n  frontend active\n  backend active\nclsTelegraph active\npostgreSQL active\n"
+    )
     assert [c[0] for c in commands] == ["config", "ps"]
+
+
+def test_web_group(commands, capsys):
+    for flag in ("--status", "--start", "--stop", "--restart"):
+        invoke(flag, "web")
+        assert capsys.readouterr().out == "web\n  frontend active\n  backend active\n"
+    invoke("--logs", "web")
+    up = ["up", "-d", "--no-deps", "--wait", "--wait-timeout", "75"]
+    assert [cmd for cmd in commands if cmd[0] not in {"config", "ps"}] == [
+        [*up, "frontend", "backend"],
+        ["stop", "frontend", "backend"],
+        [*up, "--force-recreate", "--build", "frontend", "backend"],
+        ["logs", "--tail", "80", "frontend", "backend"],
+    ]
+
+
+@pytest.mark.parametrize("flag", ["--start", "--stop", "--restart", "--logs"])
+def test_all_services_target_each_container_once(commands, flag):
+    invoke(flag)
+    targets = ["frontend", "backend", "clsTelegraph", "postgres"]
+    for cmd in commands:
+        if cmd[0] not in {"config", "ps"}:
+            assert [arg for arg in cmd if arg in [*targets, "web"]] == targets
 
 
 def test_terminal_colors_only_on_status_words(commands, capsys, monkeypatch):
@@ -70,18 +95,26 @@ def test_terminal_colors_only_on_status_words(commands, capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("name, target", [
-    ("web", "web"), ("clsTelegraph", "clsTelegraph"), ("postgreSQL", "postgres"),
+    ("frontend", "frontend"), ("backend", "backend"),
+    ("clsTelegraph", "clsTelegraph"), ("postgreSQL", "postgres"),
 ])
 def test_single_service(commands, capsys, name, target):
     for flag in ("--status", "--start", "--stop", "--restart"):
         invoke(flag, name)
         assert capsys.readouterr().out == f"{name} active\n"
     actions = [cmd for cmd in commands if cmd[0] not in {"config", "ps"}]
-    assert [cmd[0] for cmd in actions] == ["up", "stop", "restart", "up"]
+    if name in {"frontend", "backend", "clsTelegraph"}:
+        assert [cmd[0] for cmd in actions] == ["up", "stop", "up"]
+        assert "--force-recreate" in actions[-1]
+        assert ("--build" in actions[-1]) == (name != "clsTelegraph")
+    else:
+        assert [cmd[0] for cmd in actions] == ["up", "stop", "restart", "up"]
     for cmd in actions:
         assert cmd[-1] == target
         assert cmd[1:-1].count("--no-deps") == (cmd[0] != "stop")
-        assert set(cmd).intersection({"postgres", "web", "clsTelegraph"}) == {target}
+        assert set(cmd).intersection({"postgres", "web", "frontend", "backend", "clsTelegraph"}) == {target}
+    invoke("--logs", name)
+    assert commands[-1] == ["logs", "--tail", "80", target]
 
 
 def test_invalid_selection_does_not_touch_services(commands):

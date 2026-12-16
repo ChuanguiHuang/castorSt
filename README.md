@@ -2,7 +2,109 @@
 
 项目使用独立的 Python 虚拟环境和 PostgreSQL 实例，包括 8 张新闻表、
 4 张系统表和 7 个栏目。已支持财联社单页取样、单日试采、跨日历史采集、
-断点续传和归档校验。实时采集、定时归档和 Web 服务留待后续开发。
+断点续传、归档校验、实时增量采集和本机电报阅读。Compose 统一管理采集服务、
+PostgreSQL、FastAPI 和提供 React 页面的 Nginx。定时归档尚未启用。
+
+## 财联社实时增量采集
+
+在已初始化数据库的项目根目录执行。首次使用先构建采集镜像，锁定依赖变更后重新构建。
+
+```bash
+sh scripts/compose.sh build clsTelegraph
+./bin/castor_st --start postgreSQL
+./bin/castor_st --start clsTelegraph
+./bin/castor_st --status clsTelegraph
+./bin/castor_st --logs clsTelegraph
+```
+
+采集器会持续请求财联社并写入本机 PostgreSQL，关闭网页或 FastAPI 不影响采集。
+在项目 `.env` 配置 `CASTOR_CLS_REALTIME_INTERVAL=15`（秒）和
+`CASTOR_CLS_REALTIME_COUNT=20`（每栏目首批，1 至 50），同名环境变量优先。
+执行 `./bin/castor_st --restart clsTelegraph` 重新读取配置。
+单独停止用 `./bin/castor_st --stop clsTelegraph`。
+
+七个启用栏目依次请求，每轮起点默认相隔 15 秒，慢请求和限流不会启动重叠任务。
+数据库会话锁防止重复运行。每栏首次从北京时间当天零点补到当前，重启时从最近成功
+位置向前重叠 120 秒，分页覆盖中断区间。相同新闻按 ID 合并，修订留存版本。
+异常页不推进该栏断点，下一轮重试。历史和实时断点分开。实时任务不发布日归档，
+已结束日期可以用下文的历史命令补采、归档和校验。
+
+## 本机电报阅读
+
+在已初始化的项目目录执行以下命令，然后打开 <http://127.0.0.1:5173/>。
+首次启动自动构建缺少的镜像，需要联网下载构建依赖。宿主机无需为容器安装 Node.js。
+
+```bash
+castor_st --start web
+castor_st --status web
+```
+
+`web` 只管理前后端。实时阅读需要 PostgreSQL，持续抓取新电报还需要
+`clsTelegraph`，两者按上节单独启动。关闭页面或停止 Web 不会停止采集。
+
+| 动作 | 前后端一起 | React + Nginx | FastAPI |
+| --- | --- | --- | --- |
+| 启动 | `castor_st --start web` | `castor_st --start frontend` | `castor_st --start backend` |
+| 停止 | `castor_st --stop web` | `castor_st --stop frontend` | `castor_st --stop backend` |
+| 重启 | `castor_st --restart web` | `castor_st --restart frontend` | `castor_st --restart backend` |
+| 状态 | `castor_st --status web` | `castor_st --status frontend` | `castor_st --status backend` |
+| 日志 | `castor_st --logs web` | `castor_st --logs frontend` | `castor_st --logs backend` |
+
+指定上表中的目标重启时，Compose 会利用缓存重新构建并替换所选容器。
+修改 React 或 Nginx 配置后使用 `castor_st --restart frontend`。
+前端将 `/api/` 代理到后端，关闭代理缓冲以便实时推送。后端只挂载
+`castor_reader` 凭据并以只读方式访问财联社归档。前端健康检查访问首页，
+后端检查 <http://127.0.0.1:8765/healthz>，二者独立于采集和数据库状态。
+
+默认仅监听本机。可在 `.env` 修改 `CASTOR_FRONTEND_PORT=5173` 和
+`CASTOR_BACKEND_PORT=8765`，再运行 `castor_st --start web` 应用端口映射。
+容器版的 <http://127.0.0.1:8765/> 跳转到前端，`8765/api/` 下的接口仍可直接使用。
+浏览器按端口分别保存收藏和偏好，原先在 8765 下保存的内容不会自动迁移。
+
+### 可选的宿主机开发模式
+
+先用 `castor_st --stop web` 释放默认端口。首次准备或依赖、前端代码更新时运行以下命令。
+
+```bash
+.venv/bin/python -I -m pip install --only-binary=:all: -r requirements.lock
+npm --prefix frontend ci --ignore-scripts
+npm --prefix frontend run build
+```
+
+在一个终端启动 FastAPI。已构建的静态前端也能通过 <http://127.0.0.1:8765/> 使用。
+
+```bash
+.venv/bin/python -B -s -m uvicorn backend.app.api.reader:app --host 127.0.0.1 --port 8765 --no-access-log --timeout-graceful-shutdown 3
+```
+
+独立前端在另一个终端运行，打开 <http://127.0.0.1:5173/>，Vite 将 `/api` 代理到
+8765。两个终端都用 Ctrl+C 停止。不同端口的浏览器收藏和偏好分别保存。
+
+```bash
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+### 阅读与实时更新
+
+默认选择北京时间今天，按发布时间倒序。数据库提交后通过 PostgreSQL NOTIFY 和
+`/api/events` 推送采集状态及变更提示，页面按当前筛选重新取数。列表顶部自动插入，
+下滚或翻页时显示新电报数量，点击返回顶部。正文按新闻 ID 保持选中。连接中断后
+浏览器会重新连接并补查。实时模式在午夜跟随日期，历史日期保持不变。
+
+从 2026 年 12 月起，已归档日期读取 `CASTOR_DATA_ROOT/parquet/cls/YYYY/MM/`，
+未归档日期通过 `castor_reader` 读取本机 PostgreSQL。手动替换同名归档后重启 API。
+列表、详情和专题选项接口都传入 `month=YYYY-MM`，省略时仍按原接口读取 2026 年 1 月。
+侧栏和顶部日历可以翻月，翻月后显示目标月全部可用电报，
+点击日期查看单日，点击“整月”恢复月视图。切换月份会保留频道、搜索词和专题等筛选条件。
+为了预览跨月交互，阅读器从 1 月 25–27 日在内存中复制出 2 月 1–3 日的示例，
+不写入归档。示例保留原文并注明原日期，收藏和相关电报与 1 月分开。其余 2 月日期不可选。
+
+全部电报取各频道并集。重大、重要、普通对应源数据 A、B、C 级，重要电报频道包含
+加红的 A、B 级。排序菜单可选重大置顶。连续点击正文下的 `#` 专题可多选，列表显示命中任一已选专题的
+电报，保留日期、频道、关键词和股票条件。可在搜索栏下逐个点击 × 移除专题，
+也可在筛选面板中勾选或取消。未选专题时点正文里的股票会查看整月关联电报。相关电报根据
+标题用词、共同股票、专题和日期间隔排序，仅辅助阅读。收藏、主题、字号和分栏
+宽度保存在当前浏览器中。
 
 ## 日常使用
 
@@ -38,11 +140,13 @@ Bash 在显示下一次提示符时更新命令。脚本、非交互 SSH 或刚�
 | 最近日志 | `castor_st --logs` | `castor_st --logs postgreSQL` |
 
 服务名区分大小写。命令仅管理当前机器的 `castor-st` 项目。单独指定服务时
-不会顺带启动依赖。以下是已启动数据库的状态示例。
+不会顺带启动依赖。以下是全部服务启动后的状态示例。
 
 ```text
-web notConfigured
-clsTelegraph notConfigured
+web
+  frontend active
+  backend active
+clsTelegraph active
 postgreSQL active
 ```
 
@@ -50,7 +154,7 @@ postgreSQL active
 黄色 `starting` 或 `restarting` 表示正在启动或重启，红色粗体 `unhealthy` 表示健康检查失败。
 灰色 `notConfigured` 表示尚未配置，橙色 `unknown` 表示无法查询。
 管道、文件重定向、`TERM=dumb` 或设置 `NO_COLOR=1` 时输出纯文本。
-关闭终端或离开目录不会停止容器。数据库采用 `unless-stopped` 策略。
+关闭终端或离开目录不会停止容器。四个服务都采用 `unless-stopped` 策略。
 
 ## 财联社单页采集
 

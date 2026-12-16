@@ -25,3 +25,12 @@ def history_pause():
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError(f"{name} 必须为有限正数，单位为秒")
     return seconds
+
+
+def realtime_settings():
+    env = {**dotenv_values(ROOT / ".env"), **os.environ}
+    interval = float(env.get("CASTOR_CLS_REALTIME_INTERVAL", "15"))
+    count = int(env.get("CASTOR_CLS_REALTIME_COUNT", "20"))
+    if not math.isfinite(interval) or interval <= 0 or not 1 <= count <= 50:
+        raise ValueError("实时采集间隔必须为正数，每栏条数应为 1 至 50")
+    return interval, count

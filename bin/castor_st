@@ -12,7 +12,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = [str(ROOT / ".venv/bin/python"), "-E", "-s", "-B"]
 COMPOSE = ["sh", "scripts/compose.sh"]
-SERVICES = {"web": "web", "clsTelegraph": "clsTelegraph", "postgreSQL": "postgres"}
+WEB = ("frontend", "backend")
+SERVICES = {"frontend": "frontend", "backend": "backend",
+            "clsTelegraph": "clsTelegraph", "postgreSQL": "postgres"}
 STATUS_COLORS = {
     "active": "32",
     "inactive": "31",
@@ -61,6 +63,9 @@ def show_status(names, configured):
             rows = {item["Service"]: item for item in items}
     except subprocess.CalledProcessError:
         rows = None
+    grouped = all(name in names for name in WEB)
+    if grouped:
+        print("web")
     for name in names:
         service = SERVICES[name]
         if service not in configured:
@@ -69,7 +74,8 @@ def show_status(names, configured):
             status = "unknown"
         else:
             status = state(rows.get(service))
-        print(name, format_status(status))
+        label = f"  {name}" if grouped and name in WEB else name
+        print(label, format_status(status))
     if rows is None:
         hint = ("请检查 OrbStack 是否已启动。" if sys.platform == "darwin" else
                 "请用项目账号检查 Rootless Docker，运行 systemctl --user status docker。")
@@ -92,7 +98,8 @@ def main(argv=None):
     actions.add_argument("--progress", nargs="*", metavar="DATE", help="查询最近或指定范围的历史进度")
     actions.add_argument("--verify-history", nargs=2, metavar=("START", "END"), help="只读校验历史归档")
     parser.add_argument("--max-pages", type=int, help="本次历史任务最多请求的总页数")
-    parser.add_argument("service", nargs="?", choices=SERVICES)
+    parser.add_argument("service", nargs="?", choices=["web", *SERVICES],
+                        help="web 同时管理 frontend（Nginx）和 backend（FastAPI）")
     args = parser.parse_args(argv)
     if args.max_pages is not None and (not args.history or args.max_pages <= 0):
         parser.error("--max-pages 仅适用于 --history，须为正整数")
@@ -118,7 +125,10 @@ def main(argv=None):
         return
 
     configured = set(compose("config", "--services", capture=True).splitlines())
-    names = [args.service] if args.service else list(SERVICES)
+    if args.service == "web":
+        names = WEB
+    else:
+        names = [args.service] if args.service else list(SERVICES)
     if args.action == "status":
         show_status(names, configured)
         return
@@ -130,6 +140,15 @@ def main(argv=None):
         return
     if args.action == "stop":
         compose("stop", *targets)
+    elif args.service in ("web", *WEB, "clsTelegraph"):
+        # Recreate to pick up configuration changes. React is built into the image.
+        recreate = []
+        if args.action == "restart":
+            recreate.append("--force-recreate")
+            if args.service != "clsTelegraph":
+                recreate.append("--build")
+        compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "75",
+                *recreate, *targets)
     else:
         if args.action == "restart":
             compose("restart", "--no-deps", *targets)

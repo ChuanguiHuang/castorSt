@@ -1,6 +1,64 @@
 name: castor-st
 
 services:
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CASTOR_FRONTEND_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+      start_interval: 1s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/web.Dockerfile
+    restart: unless-stopped
+    environment:
+      CASTOR_IN_COMPOSE: "1"
+      CASTOR_DATA_ROOT: /opt/castor/data
+      CASTOR_FRONTEND_PORT: ${CASTOR_FRONTEND_PORT:-5173}
+    ports:
+      - "127.0.0.1:${CASTOR_BACKEND_PORT:-8765}:8765"
+    volumes:
+      - ./backend/app:/opt/castor/backend/app:ro
+      - ./scripts:/opt/castor/scripts:ro
+      - ${CASTOR_DATA_ROOT:-./data}/parquet/cls:/opt/castor/data/parquet/cls:ro
+    secrets:
+      - castor_reader
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=2).read()"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+  clsTelegraph:
+    image: castor-st-cls-telegraph:local
+    build:
+      context: .
+      dockerfile: backend/collector.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CASTOR_IN_COMPOSE: "1"
+      CASTOR_CLS_REALTIME_INTERVAL: ${CASTOR_CLS_REALTIME_INTERVAL:-15}
+      CASTOR_CLS_REALTIME_COUNT: ${CASTOR_CLS_REALTIME_COUNT:-20}
+    volumes:
+      - ./backend/app:/opt/castor/backend/app:ro
+      - ./scripts:/opt/castor/scripts:ro
+    secrets:
+      - castor_app
+    stop_grace_period: 25s
+
   postgres:
     image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
     restart: unless-stopped
@@ -34,5 +92,9 @@ volumes:
     external: true
 
 secrets:
+  castor_reader:
+    file: ./.secrets/castor_reader
+  castor_app:
+    file: ./.secrets/castor_app
   pg_admin:
     file: ./.secrets/castor_admin
