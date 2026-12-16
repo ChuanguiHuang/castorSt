@@ -47,6 +47,18 @@ def test_out_of_order_and_same_second_boundary():
     assert [row["id"] for page, _, _ in pages for row in page.rows] == [7, 6, 5, 4, 3, 2]
 
 
+def test_out_of_order_tail_does_not_stall_day():
+    client = Mock()
+    client.fetch_page.side_effect = [
+        _page(END, [(7, 80), (6, 60), (5, 86399), (4, 20), (3, 10)]),
+        _page(END-1, [(7, 80), (6, 60), (4, 20), (3, 10), (2, 10),
+                      (1, -1), (8, -2), (9, -3)]),
+    ]
+    pages = list(day_pages(client, "all", "", DAY, pause=0))
+    assert client.fetch_page.call_args_list[1].args[-1] == END - 1
+    assert [r["id"] for page, _, _ in pages for r in page.rows] == [7, 6, 5, 4, 3, 2]
+
+
 def test_stalled_page_fails_closed():
     client = Mock()
     client.fetch_page.return_value = _page(END, [(v, 80) for v in range(1, 51)])

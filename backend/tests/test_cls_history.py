@@ -235,6 +235,28 @@ def test_failed_archive_retries_from_database(db, monkeypatch):
     assert report(db, job, verify=True)
 
 
+def test_resume_with_newest_timestamp_in_page_tail():
+    # Relative times from the hk_us page on 2022-11-11, in the original ID order.
+    upper = LO + 7 * 3600 + 41
+    offsets = (1208, 1739, 2770, 3087, 4454, 5323, 7187, 7202, 8173, 8867,
+               9790, 9936, 13796, 14524, 14894, 16007, 16237, 1, 18032, 18482)
+    rows = [{"id": 20-i, "ctime": upper-delta} for i, delta in enumerate(offsets)]
+    page = Page("hk_us", upper, datetime.now(UTC), rows)
+    overlap = [str(row["id"]) for row in rows[:-1]]
+    result, cursor, carry = history_step(page, LO, overlap, set(), resumed=True)
+    assert result.rows == [rows[-1]]
+    assert cursor == upper - 1
+    assert carry == sorted(str(r["id"]) for r in rows if r["ctime"] < cursor)
+
+    # Re-read the overlap, including a previously unseen ID at its oldest second.
+    extra = {"id": 21, "ctime": rows[-1]["ctime"]}
+    repeated = [r for r in rows if r["ctime"] < cursor]
+    following = Page("hk_us", cursor, page.fetched_at, repeated + [extra])
+    result, next_cursor, _ = history_step(following, LO, carry, set(), resumed=True)
+    assert result.rows == [extra]
+    assert next_cursor < cursor
+
+
 def test_empty_stall_and_same_second():
     now = datetime.now(UTC)
     with pytest.raises(ValueError, match="空页"):
@@ -244,6 +266,10 @@ def test_empty_stall_and_same_second():
     tied = [{"id": i, "ctime": LO} for i in range(1, 51)]
     with pytest.raises(ValueError, match="停滞"):
         history_step(Page("all", LO+1, now, tied), LO, ["1"], set())
+    # A tail inversion with multiple records at the newest second is still ambiguous.
+    dense = [{"id": 50+i, "ctime": LO-i} for i in range(1, 4)] + tied[:-3]
+    with pytest.raises(ValueError, match="停滞"):
+        history_step(Page("all", LO+1, now, dense), LO-10, [], set())
     result, _, _ = history_step(Page("all", LO+1, now, tied[:2] + [
         {"id": i, "ctime": LO-i} for i in range(3, 6)]), LO, ["1"], set())
     assert result.rows == [tied[1]]

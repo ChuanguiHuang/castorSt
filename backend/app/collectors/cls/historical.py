@@ -24,6 +24,16 @@ def day_bounds(day):
     return int(start.timestamp()), int((start + timedelta(days=1)).timestamp())
 
 
+def _overlap_cursor(times, upper):
+    # Pages can follow ID order. Re-read the last three rows and their timestamp ties.
+    edge = max(times[-3:]) if len(times) > 3 else min(times)
+    if edge + 1 == upper and len(times) > 3 and times.count(edge) == 1:
+        # A misplaced newest row pins the tail. Exclude just that second, keeping
+        # at least three older rows for overlap. Dense same-second pages still stop.
+        return edge
+    return edge + 1
+
+
 def history_step(page, lower, overlap, archived, *, resumed=False):
     """Return rows, next exclusive cursor and IDs to suppress on the overlapping page."""
     if page.error is not None:
@@ -54,17 +64,16 @@ def history_step(page, lower, overlap, archived, *, resumed=False):
         if key is not None:
             seen.add(key)
 
-    # Re-read three trailing records (including all ties), even across midnight.
-    oldest = min(ts for ts, _ in stamps)
-    edge = max(ts for ts, _ in stamps[-3:]) if len(stamps) > 3 else oldest
-    cursor = max(lower, edge + 1)
+    times = [ts for ts, _ in stamps]
+    cursor = max(lower, _overlap_cursor(times, page.last_time))
     if cursor >= page.last_time:
         # A short page at the known source origin can contain just one record.
         # Probe immediately before it instead of treating a short page as EOF.
+        oldest = min(times)
         if oldest < first_end and len(stamps) < 20:
             cursor = max(lower, oldest)
         else:
-            raise ValueError(f"分页停滞于 {edge}，同秒记录可能未取全")
+            raise ValueError(f"分页停滞于 {cursor - 1}，同秒记录可能未取全")
     carry = sorted({k for ts, k in stamps if k is not None and lower <= ts < cursor})
     return replace(page, rows=rows), cursor, carry
 
@@ -98,12 +107,10 @@ def day_pages(client, channel, category, day, *, pause=0.5, max_pages=40):
                 rows.append(row)
                 seen.add(key)
         yield replace(page, rows=rows), elapsed, len(page.rows)
-        # Some channels return rows in ID order, including ctime inversions at page edges.
-        # Re-read the last three rows and all ties. A short page alone cannot prove coverage.
-        boundary = max(times[-3:]) if len(times) > 3 else min(times)
-        if boundary < start:
+        next_cursor = _overlap_cursor(times, cursor)
+        if next_cursor <= start:
             return
-        if boundary + 1 >= cursor:
-            raise RuntimeError(f"{channel} 在 {boundary} 秒无法继续翻页，请核查同秒新闻")
-        cursor = boundary + 1
+        if next_cursor >= cursor:
+            raise RuntimeError(f"{channel} 在 {next_cursor - 1} 秒无法继续翻页，请核查同秒新闻")
+        cursor = next_cursor
     raise RuntimeError(f"{channel} 超出单日试采的 {max_pages} 页上限")
