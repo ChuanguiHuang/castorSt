@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { appendSamples, type SampleBatch } from './intraday'
 
 export type Stock = { thscode: string, name: string | null, asset_type: 'a-share' | 'fund-etf' }
 export const normalizeCode = (input: string) =>
@@ -16,7 +17,10 @@ export type Quote = Stock & {
   turnover?: number
   volume?: number
   source_time?: number
+  minute?: number | null
 }
+export type Point = [minute: number, price: number]
+type Intraday = { day: string, series: Record<string, Point[]> }
 export const phases = {
   before: '等待开盘', live: '交易中', break: '午间休市', closed: '已收盘', holiday: '休市', unknown: '等待采集',
 }
@@ -57,6 +61,32 @@ export const login = (code: string) =>
   request('session', { method: 'POST', headers: { Authorization: 'Bearer ' + code } })
 export const logout = () => request('session', { method: 'DELETE' })
 export const getQuotes = (signal: AbortSignal) => request<Quotes>('quotes', { signal })
+export function useIntraday(day: string, version: string, rows: Quote[]) {
+  // One batch per new minute. Live quotes move the endpoint between batches.
+  const minute = rows.reduce((m, r) => Math.max(m, r.minute ?? -1), -1)
+  return useQuery({
+    queryKey: ['market', 'intraday', day, version, minute],
+    queryFn: ({ signal }) => request<Intraday>('intraday', { signal }),
+    placeholderData: prev => prev?.day === day ? prev : undefined,
+    gcTime: 0, retry: false, refetchOnWindowFocus: 'always',
+    refetchInterval: q => q.state.error && !needsLogin(q.state.error) ? 15000 : false,
+  })
+}
+
+export function useSamples(day: string, code: string, live: boolean) {
+  const client = useQueryClient()
+  const queryKey = ['market', 'samples', day, code]
+  return useQuery<Point[]>({
+    queryKey, gcTime: 0, staleTime: 0, retry: false,
+    refetchInterval: q => needsLogin(q.state.error) ? false : live ? 3000 : 15000,
+    queryFn: async ({ signal }) => {
+      const previous = client.getQueryData<Point[]>(queryKey) ?? []
+      const path = 'intraday/samples?thscode=' + encodeURIComponent(code) + '&offset=' + previous.length
+      const batch = await request<SampleBatch>(path, { signal })
+      return appendSamples(previous, batch, day)
+    },
+  })
+}
 export const search = (q: string, signal: AbortSignal) =>
   request<Stock[]>('search?q=' + encodeURIComponent(q), { signal })
 export const save = (list: Watchlist) => request<Watchlist>('watchlist', {

@@ -23,7 +23,7 @@ services:
         printf 'requirepass %s\n' "$$password" > /tmp/redis-auth.conf
         reader="$$(cat /run/secrets/ths_reader)"
         test -n "$$reader"
-        printf 'user web on >%s ~market:quotes:* ~market:status:quotes ~market:session:* ~market:limit_up:* ~market:limit_down:* ~market:status:pools +ping +hgetall +hget +get\n' "$$reader" >> /tmp/redis-auth.conf
+        printf 'user web on >%s ~market:quotes:* ~market:intraday:* ~market:samples:* ~market:status:quotes ~market:session:* ~market:limit_up:* ~market:limit_down:* ~market:status:pools +ping +hgetall +hget +get +lrange\n' "$$reader" >> /tmp/redis-auth.conf
         chown redis:redis /tmp/redis-auth.conf
         exec docker-entrypoint.sh redis-server /tmp/redis-auth.conf \
           --appendonly yes --appendfsync everysec --save "" \

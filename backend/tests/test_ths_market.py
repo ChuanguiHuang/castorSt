@@ -289,6 +289,45 @@ def test_real_redis_recovery_filter_and_reload(tmp_path, market, monkeypatch):
     assert worker.collect("quotes", day) and reopened.quotes(day) == {}
 
 
+def test_intraday_minute_overwrite_sessions_and_recovery(market):
+    day = datetime.now(SH).date()
+
+    def quote(h, m, s, price, volume=100):
+        moment = datetime.combine(day, time(h, m, s), SH)
+        return dict(volume=volume, last_price=price, source_time=int(moment.timestamp() * 1000))
+
+    for row in (quote(9, 29, 59, 1), quote(9, 30, 0, 1.012), quote(9, 30, 56, 1.014),
+                quote(11, 30, 0, 1.016), quote(12, 15, 0, 1.01), quote(13, 0, 0, 1.015)):
+        assert market.save_quotes(day, [ETF], {ETF: row})
+    assert not market.save_quotes(day, [ETF], {ETF: quote(12, 59, 59, 1.01)})
+    assert not market.save_quotes(day, [ETF], {ETF: quote(13, 1, 0, 1.01, 99)})
+    assert market.save_quotes(day, [ETF, A], {ETF: quote(15, 5, 0, 1.011), A: quote(15, 5, 0, 10, 0)})
+    reopened = Market(connect(settings()), market.prefix)
+    assert reopened.intraday(day, [ETF, A]) == {
+        ETF: [(570, 1.014), (690, 1.016), (780, 1.015), (900, 1.011)], A: []}
+    assert reopened.intraday(day + timedelta(days=1), [ETF]) == {ETF: []}
+    assert reopened.db.expiretime(reopened.key("intraday", day) + ":" + ETF) == expiry(day)
+    assert [p[1] for p in reopened.samples(day, ETF)[1]] == [1.012, 1.014, 1.016, 1.015, 1.011]
+    assert reopened.samples(day, A) == (0, [])
+
+
+def test_every_poll_appends_and_offsets_survive_reconnect(market):
+    day = datetime.now(SH).date()
+    stamp = int(datetime.combine(day, time(9, 30), SH).timestamp() * 1000)
+    prices = [[stamp, 10], [stamp, 10], [stamp, 10.01], [stamp + 3123, 10.01]]
+    for ts, price in prices:
+        row = dict(volume=100, last_price=price, source_time=ts)
+        assert market.save_quotes(day, [A], {A: row})
+    reopened = Market(connect(settings()), market.prefix)
+    assert reopened.samples(day, A) == (0, prices)
+    assert reopened.samples(day, A, 2) == (2, prices[2:])
+    assert reopened.samples(day, A, 4) == (4, [])
+    assert reopened.samples(day, A, 5) == (0, prices)
+    assert reopened.samples(day + timedelta(days=1), A, 4) == (0, [])
+    assert reopened.intraday(day, [A]) == {A: [(570, 10.01)]}
+    assert reopened.db.expiretime(reopened.key("samples", day) + ":" + A) == expiry(day)
+
+
 def test_real_redis_pool_rollback(market, tmp_path):
     day = datetime.now(SH).date()
     client = Feed()

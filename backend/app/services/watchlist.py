@@ -22,14 +22,18 @@ class SearchBusy(Exception):
     pass
 
 
-# Several instruments can share a bare six-digit ticker. Keep the exchange
-# and asset type supplied by the listing.
-def lookup(query):
+def finance_client():
     if os.getenv("CASTOR_IN_COMPOSE") == "1":
         key = Path("/run/secrets/ths_search").read_text().strip()
     else:
         key = settings().get("HITHINK_FINANCE_API_KEY")
-    with THSClient(key) as client:
+    return THSClient(key)
+
+
+# Several instruments can share a bare six-digit ticker. Keep the exchange
+# and asset type supplied by the listing.
+def lookup(query):
+    with finance_client() as client:
         rows = items(client.fetch("meta/tickers/search", q=query, asset_type="a-share,fund-etf"))
     return {row["thscode"]: {"name": row["name"], "asset_type": row["asset_type"]} for row in rows
             if row.get("asset_type") in ("a-share", "fund-etf") and not row.get("end_date")

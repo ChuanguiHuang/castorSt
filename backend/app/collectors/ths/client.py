@@ -1,5 +1,6 @@
 """Fuyao stock and ETF requests. No key or request headers in error reports."""
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
+from math import isfinite
 from time import monotonic
 
 import requests
@@ -62,6 +63,32 @@ class THSClient(requests.Session):
         if not rows:
             raise DataError("交易日历为空")
         return {datetime.strptime(x["date"], "%Y%m%d").date() for x in rows}
+
+    def daily_bars(self, code, *, etf=False):
+        now = datetime.now(SH)
+        start = datetime.combine(now.date() - timedelta(days=365), time.min, SH)
+        # ETF prices are already forward-adjusted. Its endpoint has no adjust parameter.
+        path = "fund/market/historical" if etf else "a-share/prices/historical"
+        data = self.fetch(path, thscode=code, interval="1d", start=int(start.timestamp() * 1000),
+                          end=int(now.timestamp() * 1000), **({} if etf else {"adjust": "forward"}))
+        bars = {}
+        for row in items(data):
+            ms = row.get("date_ms")
+            if (type(ms) is not int or not start.timestamp() * 1000 <= ms <= now.timestamp() * 1000
+                    or row.get("thscode", code) != code):
+                raise DataError("日 K 日期或证券代码异常")
+            day = datetime.fromtimestamp(ms / 1000, SH).date().isoformat()
+            prices = [row.get(k + "_price") for k in ("open", "high", "low", "close")]
+            if not all(type(v) in (int, float) and isfinite(v) for v in prices):
+                raise DataError("日 K 价格缺失")
+            opening, high, low, close = prices
+            volume = row.get("volume")
+            if (day in bars or not low <= min(opening, close) <= max(opening, close) <= high
+                    or type(volume) not in (int, float) or not isfinite(volume) or volume < 0):
+                raise DataError("日 K 数据异常")
+            bars[day] = dict(day=day, open=opening, high=high, low=low, close=close, volume=volume)
+        # Include warm-up closes before the first visible candle.
+        return [bars[d] for d in sorted(bars)[-140:]]
 
     def quotes(self, codes, previous, *, etfs=None):
         etfs = etfs or {}

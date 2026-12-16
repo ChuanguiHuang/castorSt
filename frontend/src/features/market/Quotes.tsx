@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from 'lucide-react'
-import type { Quote } from './api'
+import * as Dialog from '@radix-ui/react-dialog'
+import { useMedia } from '../news/preferences'
+import { useIntraday, type Point, type Quote } from './api'
+import { QuoteChart } from './DailyChart'
+import { IntradayChart, Sparkline } from './IntradayChart'
+import { withLatest } from './intraday'
 
 const columns = [
   ['name', '名称 / 代码'], ['last_price', '最新价'], ['price_change_ratio_pct', '涨跌幅'],
@@ -48,38 +53,69 @@ function Value({ row, field }: { row: Quote, field: Exclude<Key, 'name'> }) {
   </span>
 }
 
-function QuoteRow({ row }: { row: Quote }) {
+function QuoteRow({ row, points, selected, show }: {
+  row: Quote, points: Point[], selected: boolean, show: () => void
+}) {
   const [expanded, setExpanded] = useState(false)
   const name = <><strong title={row.name ?? undefined}>{row.name || row.thscode.slice(0, 6)}</strong>
     {row.stale && <small>延迟</small>}<span>{row.thscode}
       {row.asset_type === 'fund-etf' && <em className="etf-tag">ETF</em>}</span></>
   return <>
-    <tr>
+    <tr data-selected={selected}>
       <th scope="row">
-        <div className="full-stock">{name}</div>
-        <button className="compact-stock" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-          <span>{name}</span><ChevronDown size={13}/>
-        </button>
+        <div className="stock-link">
+          <button className="full-stock" onClick={show} aria-pressed={selected}
+            title={'查看分时和日 K · ' + (row.name || row.thscode)}>
+            <span className="stock-copy">{name}</span>
+            <Sparkline row={row} points={points}/>
+          </button>
+          <button className="compact-stock" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
+            aria-label={'展开行情 · ' + (row.name || row.thscode)}><ChevronDown size={15}/></button>
+        </div>
       </th>
       {columns.map(([field]) => field === 'name' ? null :
         <td key={field}>{field === 'last_price' && row.last_price == null ?
           <small>等待行情</small> : <Value field={field} row={row}/>}</td>)}
     </tr>
     {expanded && <tr className="compact-detail"><td colSpan={4}>
-      <dl>{columns.slice(4).map(([field, title]) => field === 'name' ? null :
-        <div key={field}><dt>{title}</dt><dd><Value field={field} row={row}/></dd></div>)}</dl>
+      <dl>{columns.slice(3).map(([field, title]) => field === 'name' ? null :
+        <div key={field} className={field === 'turnover' ? 'compact-turnover' : undefined}>
+          <dt>{title}</dt><dd><Value field={field} row={row}/></dd></div>)}</dl>
     </td></tr>}
   </>
 }
 
-export function QuotesTable({ rows }: { rows: Quote[] }) {
+export function QuotesTable({ rows, day, version, live, offline }: {
+  rows: Quote[], day: string, version: string, live: boolean, offline: boolean
+}) {
   const [sort, setSort] = useState<Sort>()
+  const [code, setCode] = useState('')
+  const mobile = useMedia('(max-width: 760px)')
+  const lines = useIntraday(day, version, rows)
+  const series = lines.data?.day === day ? lines.data.series : {}
+  const points = (row: Quote) => withLatest(series[row.thscode] ?? [], row)
+  const active = rows.find(row => row.thscode === code)
+  const close = () => setCode('')
+  useEffect(() => {
+    if (!active && code) setCode('')
+  }, [active, code])
+  useEffect(() => {
+    if (!code || mobile) return
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"]')) setCode('')
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [code, mobile])
   function order(key: Key) {
     const asc = key === 'name'
     setSort(sort?.key !== key ? { key, asc } : sort.asc === asc ? { key, asc: !asc } : undefined)
   }
   const list = sort ? [...rows].sort((a, b) => compare(a, b, sort)) : rows
-  return <div className="quotes-scroll">
+  const chart = active && <QuoteChart key={day + code} row={active} day={day} offline={offline} close={close}>
+    <IntradayChart row={active} day={day} live={live}/>
+  </QuoteChart>
+  const table = <div className="quotes-scroll">
     <table aria-label="自选股票和 ETF 行情" className="quotes-table">
       <thead><tr>{columns.map(([field, label]) => {
         const active = sort?.key === field
@@ -90,7 +126,19 @@ export function QuotesTable({ rows }: { rows: Quote[] }) {
           </button>
         </th>
       })}</tr></thead>
-      <tbody>{list.map(row => <QuoteRow key={row.thscode} row={row}/>)}</tbody>
+      <tbody>{list.map(row => <QuoteRow key={row.thscode} row={row} points={points(row)} selected={code === row.thscode}
+        show={() => setCode(code === row.thscode ? '' : row.thscode)}/>)}</tbody>
     </table>
+  </div>
+  return <div className="quote-layout" data-split={!!active && !mobile}>
+    {table}
+    {mobile ? <Dialog.Root open={!!active} onOpenChange={open => { if (!open) close() }}>
+      <Dialog.Portal>
+        <Dialog.Content className="market-workspace daily-mobile" aria-describedby={undefined}>
+          <Dialog.Title className="sr-only">{active?.name} 分时和日 K</Dialog.Title>
+          {chart}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root> : chart}
   </div>
 }

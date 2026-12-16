@@ -1,4 +1,4 @@
-"""Read only today's THS quotes in the configured order."""
+"""Read today's THS quotes and request daily bars for an individual watchlist entry."""
 from datetime import datetime, time
 from functools import lru_cache
 import json
@@ -8,9 +8,22 @@ from pathlib import Path
 from redis import Redis
 from redis.exceptions import RedisError
 
-from backend.app.collectors.ths.market import Market, PASSWORD, SH, settings
+from backend.app.collectors.ths.market import Market, PASSWORD, SH, quote_minute, settings
 from backend.app.collectors.ths.scheduler import market_open
-from backend.app.services.watchlist import load_watchlist, securities
+from backend.app.services.watchlist import finance_client, load_watchlist, securities
+
+
+def require_watchlist_code(code):
+    config, etfs = load_watchlist()
+    if code not in config["stocks"]:
+        raise ValueError("仅支持查询自选中的股票或 ETF")
+    return code in etfs
+
+
+def daily_bars(code):
+    etf = require_watchlist_code(code)
+    with finance_client() as client:
+        return client.daily_bars(code, etf=etf)
 
 
 @lru_cache(maxsize=1)
@@ -34,6 +47,20 @@ def session(now, trading):
     if t < time(9, 30):
         return "before"
     return "break" if t < time(13) else "closed"
+
+
+def intraday():
+    config, _ = load_watchlist()
+    day = datetime.now(SH).date()
+    lines = reader().intraday(day, config["stocks"])
+    return {"day": day.isoformat(), "series": lines}
+
+
+def samples(code, offset):
+    require_watchlist_code(code)
+    day = datetime.now(SH).date()
+    offset, points = reader().samples(day, code, offset)
+    return {"day": day.isoformat(), "offset": offset, "points": points}
 
 
 def quotes():
@@ -61,6 +88,6 @@ def quotes():
         late = phase == "live" and bool(stamp) and now.timestamp() - stamp / 1000 > 15
         rows.append({**row, "thscode": code, "name": row.get("name") or etfs.get(code) or securities.name(code),
                      "asset_type": "fund-etf" if code in etfs else "a-share",
-                     "stale": late or code in unavailable})
+                     "minute": quote_minute(row), "stale": late or code in unavailable})
     return {**config, "day": day.isoformat(), "phase": phase, "state": state.get("state"),
             "received_at": state.get("at"), "rows": rows}

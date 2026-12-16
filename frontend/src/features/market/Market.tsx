@@ -149,7 +149,8 @@ export function Market({ narrow, showSide, openMenu }: Props) {
         {(offline || late) && <div role="status" className="market-warning">
           {offline ? '行情服务暂不可用' : '部分行情未及时更新'}，请留意数据时间。<button onClick={() => void query.refetch()}>重试</button>
         </div>}
-        {visible.length ? <QuotesTable rows={visible}/> :
+        {visible.length ? <QuotesTable rows={visible} day={data.day} version={data.version}
+          live={phase === 'live'} offline={offline}/> :
           <div className="market-empty">
             <Star size={32} strokeWidth={1.35}/>
             <h2>{oldDay ? '等待今日行情' : rows.length ? '未找到匹配的自选' : '还没有自选'}</h2>

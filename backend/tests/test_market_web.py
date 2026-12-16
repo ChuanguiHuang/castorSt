@@ -92,6 +92,48 @@ def test_invalid_and_cross_origin_never_modify_config(web):
     assert web.get(URL).json() == original
 
 
+def test_daily_bars_stock_and_etf(web, monkeypatch):
+    original = web.get(URL).json()
+    assert web.put(URL, json={**original, "stocks": [A, ETF]}).status_code == 200
+    day = datetime.now(SH).replace(hour=0, minute=0, second=0, microsecond=0)
+    calls = []
+
+    def daily(self, endpoint, **params):
+        calls.append((endpoint, params))
+        return {"item": [dict(thscode=params["thscode"], date_ms=int((day - timedelta(days=i)).timestamp() * 1000),
+                              open_price=1.2, high_price=1.4, low_price=1.1, close_price=1.345, volume=1200)
+                         for i in range(145)]}
+
+    monkeypatch.setattr(watchlist.THSClient, "fetch", daily)
+    path = "/api/market/daily-bars"
+    assert web.get(path, params={"thscode": B}).status_code == 422
+    assert not calls
+    for code, endpoint in ((A, "a-share/prices/historical"), (ETF, "fund/market/historical")):
+        response = web.get(path, params={"thscode": code.lower()})
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        bars = response.json()
+        assert [bar["day"] for bar in bars] == [(day - timedelta(days=i)).date().isoformat()
+                                               for i in reversed(range(140))]
+        assert bars[-1] == dict(day=day.date().isoformat(), open=1.2, high=1.4, low=1.1, close=1.345, volume=1200)
+        request_path, params = calls.pop()
+        assert request_path == endpoint and params["thscode"] == code and params["interval"] == "1d"
+        assert params.get("adjust") == ("forward" if code == A else None)
+
+
+def test_daily_bars_missing_and_invalid_data(web, monkeypatch):
+    path = "/api/market/daily-bars?thscode=" + A
+    rows = []
+    monkeypatch.setattr(watchlist.THSClient, "fetch", lambda *a, **kw: {"item": rows})
+    assert web.get(path).json() == []
+    bar = dict(thscode=A, date_ms=int(datetime.now(SH).timestamp() * 1000),
+               open_price=12, high_price=14, low_price=11, close_price=13, volume=100)
+    for invalid in ([bar, bar], [dict(bar, thscode=B)], [dict(bar, date_ms=0)],
+                    [dict(bar, high_price=12)], [dict(bar, close_price=None)], [dict(bar, volume=-1)]):
+        rows[:] = invalid
+        result = web.get(path)
+        assert result.status_code == 503 and "日 K" in result.json()["detail"]
+
+
 PUBLIC = "https://stocks.example.test"
 SESSION = "/api/market/session"
 
@@ -114,6 +156,8 @@ def test_public_watchlist_login_edit_logout(web, access, monkeypatch):
                                      base_url=PUBLIC, headers=access) as client:
             original = watchlist.watchlist()
             for url in (URL, "/api/market/quotes", "/api/market/search?q=000858",
+                        "/api/market/daily-bars?thscode=" + A, "/api/market/intraday",
+                        "/api/market/intraday/samples?thscode=" + A,
                         "/api/market/limit-pools", "/api/market/limit-pools/dates"):
                 assert (await client.get(url)).status_code == 401
             assert (await client.put(URL, json={**original, "stocks": []})).status_code == 401
@@ -260,9 +304,43 @@ def test_offline_redis_still_allows_management(web, monkeypatch):
     monkeypatch.setattr(market_reader, "reader", offline)
     data = web.get("/api/market/quotes").json()
     assert data["state"] == "offline"
+    assert web.get("/api/market/intraday").status_code == 503
+    assert web.get("/api/market/intraday/samples?thscode=" + A).status_code == 503
     assert data["stocks"] == [A, B]
     assert web.put(URL, json={"version": data["version"], "stocks": [B]}).status_code == 200
     assert web.get("/healthz").status_code == 200
+
+
+def test_intraday_only_reads_todays_watchlist(web, monkeypatch):
+    today = datetime.now(SH).date()
+
+    class Reader:
+        def intraday(self, day, codes):
+            assert day == today and codes == [A, B]
+            return {A: [(570, 11.2), (780, 10.9)], B: []}
+
+    monkeypatch.setattr(market_reader, "reader", Reader)
+    res = web.get("/api/market/intraday")
+    assert res.status_code == 200 and res.headers["cache-control"] == "no-store"
+    assert res.json() == {"day": today.isoformat(), "series": {A: [[570, 11.2], [780, 10.9]], B: []}}
+
+
+def test_samples_validate_watchlist_and_offset(web, monkeypatch):
+    today = datetime.now(SH).date()
+    stamp = int(datetime.now(SH).timestamp() * 1000)
+
+    class Reader:
+        def samples(self, day, code, offset):
+            assert day == today and code == A and offset == 2
+            return offset, [[stamp, 18.55]]
+
+    monkeypatch.setattr(market_reader, "reader", Reader)
+    url = "/api/market/intraday/samples"
+    assert web.get(url, params={"thscode": C}).status_code == 422
+    assert web.get(url, params={"thscode": A, "offset": -1}).status_code == 422
+    res = web.get(url, params={"thscode": A.lower(), "offset": 2})
+    assert res.status_code == 200 and res.headers["cache-control"] == "no-store"
+    assert res.json() == {"day": today.isoformat(), "offset": 2, "points": [[stamp, 18.55]]}
 
 
 def test_shanghai_sessions():

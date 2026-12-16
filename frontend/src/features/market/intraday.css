@@ -1,0 +1,26 @@
+.sparkline, .spark-empty {
+  display: block; width: 110px; height: 36px; flex: none;
+  text-align: center; line-height: 36px; color: var(--faint);
+}
+.quote-layout[data-split=true] :is(.sparkline, .spark-empty) {
+  width: clamp(60px, 5.5vw, 86px); height: 30px;
+}
+.intraday-stats {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px;
+  color: var(--slate); font-size: 12px; padding: 1px 0 15px;
+}
+.intraday-stats strong { font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
+.intraday-stats b { font-weight: 550; font-size: 14px; }
+.intraday-stats span { margin-left: auto; }
+.intraday-plot { touch-action: pan-y; }
+@media (max-width: 760px) {
+  .sparkline, .spark-empty { width: clamp(55px, 21vw, 100px); height: 31px; }
+}
+@media (max-width: 370px) {
+  .sparkline, .spark-empty { width: 53px; }
+  .stock-copy .etf-tag { padding: 1px; margin-left: 2px; }
+}
+@container (max-width: 340px) {
+  .intraday-stats { gap: 4px 7px; }
+  .intraday-stats strong { font-size: 20px; }
+}

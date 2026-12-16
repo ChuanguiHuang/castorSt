@@ -73,6 +73,17 @@ def expiry(day):
     return int(datetime.combine(day + timedelta(days=1), time.min, SH).timestamp())
 
 
+def quote_minute(row):
+    """Minute of the Shanghai day. The after-close refresh belongs at 15:00."""
+    if not row.get("source_time") or not row.get("volume"):
+        return None
+    stamp = datetime.fromtimestamp(row["source_time"] / 1000, SH)
+    minute = stamp.hour * 60 + stamp.minute
+    if 570 <= minute <= 690 or minute >= 780:
+        return min(minute, 900)
+    return None
+
+
 class Market:
     def __init__(self, db, prefix="market"):
         self.db = db
@@ -95,6 +106,22 @@ class Market:
 
     def quotes(self, day):
         return {k: json.loads(v) for k, v in self.db.hgetall(self.key("quotes", day)).items()}
+
+    def intraday(self, day, codes):
+        with self.db.pipeline(transaction=False) as pipe:
+            for code in codes:
+                pipe.hgetall(f"{self.key('intraday', day)}:{code}")
+            results = pipe.execute()
+        return {code: sorted((int(minute), float(price)) for minute, price in fields.items())
+                for code, fields in zip(codes, results)}
+
+    def samples(self, day, code, offset=0):
+        key = f"{self.key('samples', day)}:{code}"
+        # Read one overlapping entry to distinguish an empty delta from a lost list.
+        rows = self.db.lrange(key, max(0, offset - 1), -1)
+        if offset and not rows:
+            return self.samples(day, code)
+        return offset, [json.loads(raw) for raw in (rows[1:] if offset else rows)]
 
     def save_quotes(self, day, codes, incoming):
         key = self.key("quotes", day)
@@ -120,6 +147,18 @@ class Market:
                 pipe.hdel(key, *removed)
             if update:
                 pipe.hset(key, mapping=update)
+                for code in update:
+                    minute = quote_minute(incoming[code])
+                    if minute is not None:
+                        # Keep every accepted poll, including repeated upstream timestamps.
+                        samples = f"{self.key('samples', day)}:{code}"
+                        row = incoming[code]
+                        pipe.rpush(samples, encode([row["source_time"], row["last_price"]]))
+                        pipe.expireat(samples, expiry(day))
+                        # The watchlist needs only a compact, one-point-per-minute preview.
+                        line = f"{self.key('intraday', day)}:{code}"
+                        pipe.hset(line, minute, row["last_price"])
+                        pipe.expireat(line, expiry(day))
             pipe.expireat(key, expiry(day))
             self.status(pipe, "quotes", day, "partial" if missing or rejected else "ok",
                         missing=missing, rejected=rejected, updated=len(update))

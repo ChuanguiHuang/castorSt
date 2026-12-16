@@ -3,6 +3,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
+from redis.exceptions import RedisError
 
 from backend.app.api.market_access import require_session
 from backend.app.collectors.ths.client import DataError
@@ -26,7 +27,10 @@ def run(operation, *args):
     except watchlist.SearchBusy:
         raise HTTPException(429, "搜索太快，请稍后再试") from None
     except DataError:
-        raise HTTPException(503, "同花顺证券搜索暂不可用，请稍后重试") from None
+        feature = "日 K" if operation is market_reader.daily_bars else "证券搜索"
+        raise HTTPException(503, f"同花顺{feature}暂不可用，请稍后重试") from None
+    except RedisError:
+        raise HTTPException(503, "分时数据暂不可用，请稍后重试") from None
     except OSError:
         raise HTTPException(503, "本地行情配置暂不可用，请检查配置和文件权限") from None
     except ValueError as exc:
@@ -36,6 +40,21 @@ def run(operation, *args):
 @router.get("/quotes")
 def quotes(public: bool = Depends(require_session)):
     return {**run(market_reader.quotes), "public": public}
+
+
+@router.get("/intraday")
+def intraday():
+    return run(market_reader.intraday)
+
+
+@router.get("/intraday/samples")
+def samples(thscode: str = Query(min_length=9, max_length=9), offset: int = Query(0, ge=0, le=1000000)):
+    return run(market_reader.samples, thscode.strip().upper(), offset)
+
+
+@router.get("/daily-bars")
+def daily_bars(thscode: str = Query(min_length=9, max_length=9)):
+    return run(market_reader.daily_bars, thscode.strip().upper())
 
 
 @router.get("/limit-pools/dates")
