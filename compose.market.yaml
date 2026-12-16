@@ -1,0 +1,40 @@
+name: castor-st-market
+
+services:
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CASTOR_THS_REDIS_PORT:-16379}:6379"
+    secrets:
+      - ths_redis
+    volumes:
+      - redisdata:/data
+    tmpfs:
+      - /tmp
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        password="$$(cat /run/secrets/ths_redis)"
+        test -n "$$password"
+        printf 'requirepass %s\n' "$$password" > /tmp/redis-auth.conf
+        chown redis:redis /tmp/redis-auth.conf
+        exec docker-entrypoint.sh redis-server /tmp/redis-auth.conf \
+          --appendonly yes --appendfsync everysec --save "" \
+          --maxmemory 256mb --maxmemory-policy noeviction
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$(cat /run/secrets/ths_redis)" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+      start_interval: 1s
+
+secrets:
+  ths_redis:
+    file: ./.secrets/ths_redis
+
+volumes:
+  redisdata:

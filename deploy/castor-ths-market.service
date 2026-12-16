@@ -1,0 +1,17 @@
+[Unit]
+Description=CastorSt Tonghuashun A-share collector
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/castorSt
+ExecStartPre=/usr/bin/env docker --host unix://%t/docker.sock compose -f compose.market.yaml up -d --wait --wait-timeout 45 redis
+ExecStart=%h/castorSt/.venv/bin/python -E -s -B -u -m scripts.collect_ths --quiet
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=40
+UMask=0077
+
+[Install]
+WantedBy=default.target

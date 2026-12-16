@@ -1,0 +1,101 @@
+# 同花顺行情采集
+
+从 castorSt 项目根目录操作。Demo 使用单独的 Compose 项目 `castor-st-market`，
+仅包含 Redis。采集器在宿主机前台运行，不依赖财联社、PostgreSQL 或 Web。
+同花顺 Key 从进程环境或项目 `.env` 的 `HITHINK_FINANCE_API_KEY` 读取。
+不要将真实 Key 写入代码、示例文件或终端命令。
+
+## 启动
+
+已有项目虚拟环境首次使用时，按照项目的锁文件安装依赖。以下是 macOS OrbStack 命令。
+
+```bash
+.venv/bin/python -I -B -m pip --isolated install --only-binary=:all: -r requirements.lock
+.venv/bin/python -E -s -B -m scripts.collect_ths --prepare
+docker --context orbstack compose -f compose.market.yaml up -d --wait redis
+.venv/bin/python -E -s -B -u -m scripts.collect_ths
+```
+
+`--prepare` 只在文件缺失时生成 `.secrets/ths_redis` 和
+`data/config/watchlist.json`。Redis 绑定本机 127.0.0.1，默认端口 16379。
+默认的 `data` 目录跟随项目已有的 `CASTOR_DATA_ROOT` 配置。
+运行无参数命令后，Ctrl+C 可结束采集。只有该进程在运行时才会自动执行盘后任务。
+多次启动时，数据目录中的文件锁会阻止第二个采集器写入。
+
+## 自选列表及查看
+
+修改 `data/config/watchlist.json`，下一轮采集会重新读取。格式示例
+
+```json
+{"stocks": ["600519.SH", "000001.SZ", "300750.SZ"]}
+```
+
+空列表清空自选快照并停止请求个股，两个股票池继续更新。配置损坏时保留最近
+有效值并显示错误。行情只查询指定代码，每批最多 500 只，名称按需查询。
+终端中的批次时间是上游整批时间。盘中若行情或池长时间未更新，终端标注延迟。
+`--show` 只查 Redis，可与采集器同时运行。其余采集命令单独运行。
+
+```bash
+.venv/bin/python -E -s -B -m scripts.collect_ths --show
+.venv/bin/python -E -s -B -m scripts.collect_ths --once
+.venv/bin/python -E -s -B -u -m scripts.collect_ths --rounds 22
+.venv/bin/python -E -s -B -m scripts.collect_ths --archive 2026-12-15
+```
+
+- `--once` 在交易日 09:30 后立即更新一次自选行情和两池。
+- `--rounds 22` 在交易时段按正常频率取 22 轮自选行情，默认可跨过一次两池刷新。
+- `--archive` 校验指定交易日，只补齐缺失或文件哈希不符的归档。当天从 15:05 起可用。
+  若当天未运行采集器，之后可用此命令手动补采。
+
+## 时间和数据
+
+全部时间使用北京时间。按同花顺交易日历运行，09:30–11:30、13:00–15:00 盘中采集。
+默认每 3 秒更新自选，每 60 秒分别更新涨停池和跌停池。可以在 `.env` 中设置
+`CASTOR_THS_QUOTE_INTERVAL`、`CASTOR_THS_POOL_INTERVAL`（秒）和
+`CASTOR_THS_REDIS_PORT`，重启采集器生效。修改端口也要重新执行 Compose 的启动命令。
+
+Redis 中 `market:quotes:YYYYMMDD` 是按代码覆盖的 Hash，`market:limit_up:YYYYMMDD` 和
+`market:limit_down:YYYYMMDD` 是完整 JSON。`market:status:quotes` 和 `market:status:pools`
+记录最近一轮状态。五个键在次日零点过期。Redis 开启 AOF 每秒同步，写入独立数据卷，
+异常断电可能损失最近的写入。AOF 重写前可能包含旧操作，不提供行情历史查询。
+部分个股缺失、时间戳或成交量回退时保留该股上次有效值并标记异常。
+股票池逐页校验数量、页码及重复代码，完整后再替换。上游时间戳不能独立证明数据新鲜。
+
+交易日 15:05 启动一轮盘后任务，更新收盘行情、归档涨跌停池和当日龙虎榜（全部榜、
+机构榜、游资榜）。两池归档成功后将同一份数据写回 Redis。龙虎榜未发布、日期不匹配
+或采集失败的项目在 15:35、16:05 等半小时节点补查，当天最多补到 23:35。
+已通过校验的归档不会重复拉取。进程当天在 15:05 后启动会立即检查并补齐缺项。
+数据存放在 `data/market/ths/YYYY/MM/DD/` 的 `limit_up.json`、`limit_down.json`、
+`dragon_tiger.json` 及 `manifest.json`。查看清单中的 `complete`、`errors` 和内容哈希。
+龙虎榜保留上榜区间及游资分组。接口后续可能修订，归档只代表采集时可见的数据。
+
+## 本地验证和停止
+
+```bash
+CASTOR_THS_TEST_REDIS=1 .venv/bin/python -E -s -B -m pytest -q -p no:cacheprovider backend/tests/test_ths_market.py
+docker --context orbstack compose -f compose.market.yaml ps
+docker --context orbstack compose -f compose.market.yaml stop redis
+```
+
+测试模拟上游 HTTP，使用独立前缀访问本地 Demo Redis。去掉环境变量可跳过 Redis 用例。
+停止容器会保留数据卷。用前面的 Compose 启动命令可重新启动。
+
+## Linux 用户服务
+
+在 `~/castorSt` 使用项目虚拟环境和当前用户的 Rootless Docker。先配置本机
+`.env`，安装锁定依赖并运行上面的 `--prepare`。确认服务器自选列表后执行
+
+```bash
+mkdir -p ~/.config/systemd/user
+install -m 644 deploy/castor-ths-market.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now castor-ths-market.service
+systemctl --user status castor-ths-market.service --no-pager
+.venv/bin/python -E -s -B -m scripts.collect_ths --show
+```
+
+服务仅启动行情专用 Redis 和一个采集进程。使用 `--quiet` 避免把盘中价格写入日志。
+用 `journalctl --user -u castor-ths-market.service -n 30 --no-pager` 检查错误和盘后任务。
+用户需启用 linger 才能在退出登录后持续运行。服务更新后使用
+`systemctl --user restart castor-ths-market.service`。单独停止采集用
+`systemctl --user stop castor-ths-market.service`，Redis 仍会运行。
