@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowLeft, Bookmark, Check, ChevronDown, ChevronRight, ChevronUp, Copy,
+  ArrowLeft, ArrowUpRight, Bookmark, Check, ChevronDown, ChevronRight, ChevronUp, Copy,
   Hash, Link2, Maximize2, Minimize2, Newspaper, Type,
 } from 'lucide-react'
+import { SecurityLink, SecurityText, xueqiuSymbol } from '../../components/SecurityLink'
 import { Button, Menu, MenuItem, Notice } from '../../components/ui/controls'
 import { countLabel, dayLabel, get, type Detail, type Filters, type Ref } from './api'
-import { Priority } from './NewsList'
+import { NewsSummary, Priority } from './NewsList'
 import { usePreference } from './preferences'
 
 type Props = {
@@ -38,12 +39,17 @@ function ReferenceList({ items, kind, onPick, selected }: {
   return <div className="references">
     {(expanded ? items : items.slice(0, 6)).map((ref, index) => {
       const active = selected?.some(s => s.id === ref.id)
-      const action = kind === 'stock' ? '筛选股票' : active ? '已选专题' : '添加专题'
+      if (kind === 'stock') return <span className="chip stock" key={ref.id + ref.name}>
+        <button onClick={() => onPick(ref)} title={'筛选关联电报 · ' + ref.name}>{ref.name}</button>
+        <SecurityLink code={ref.id}>
+          {ref.id}{xueqiuSymbol(ref.id) && <ArrowUpRight size={13}/>}
+        </SecurityLink>
+      </span>
+      const action = active ? '已选专题' : '添加专题'
       return <button className={'chip ' + kind + ' color-' + index % 5} key={ref.id + ref.name}
         aria-pressed={active} onClick={() => !active && onPick(ref)} title={action + ' · ' + ref.name}>
-        {kind === 'subject' && <Hash size={13}/>}{ref.name}
+        <Hash size={13}/>{ref.name}
         {active && <Check size={12}/>}
-        {kind === 'stock' && <span className="opacity-70">{ref.id}</span>}
       </button>
     })}
     {items.length > 6 && <button className="text-xs text-secondary" onClick={() => expand(!expanded)}>
@@ -126,20 +132,21 @@ export function ArticleView(props: Props) {
             <span className="source">财联社</span><span>·</span>
             <time>{article.month.slice(0, 4)}年{dayLabel(article.month, article.day)}　{article.time}</time>
           </div>
-          {article.title && <h1>{article.title}</h1>}
+          {article.title && <h1><SecurityText text={article.title} stocks={article.stocks}/></h1>}
           <div className="body-text" style={{ fontSize: size }}>
-            {article.body.split(/\n+/).map((paragraph, i) => <p key={i}>{paragraph}</p>)}
+            {article.body.split(/\n+/).map((paragraph, i) =>
+              <p key={i}><SecurityText text={paragraph} stocks={article.stocks}/></p>)}
           </div>
           <ReferenceList kind="subject" items={article.subjects} selected={props.subjects} onPick={props.addSubject}/>
           <ReferenceList kind="stock" items={article.stocks} onPick={filterStock}/>
           {!!related?.length && <section className="related">
             <h2><Link2 size={18}/>相关电报</h2>
-            {related.map(item => <button key={item.id} onClick={() => props.follow(item.id)}>
+            {related.map(item => <div className="related-item" key={item.id}>
               <time>{item.month !== article.month || item.day !== article.day
                 ? item.month.slice(5) + '/' + String(item.day).padStart(2, '0') : item.time.slice(0, 5)}</time>
-              <span className="line-clamp-2">{item.title || item.preview}</span>
+              <NewsSummary item={item} open={props.follow} related/>
               <ChevronRight size={15}/>
-            </button>)}
+            </div>)}
           </section>}
         </article> :
         !id ? <div className="empty-state"><Newspaper size={30}/>选择一条电报阅读</div> :

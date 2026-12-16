@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Bookmark, ChevronLeft, ChevronRight, Flame, SearchX, Zap } from 'lucide-react'
+import { SecurityText } from '../../components/SecurityLink'
 import { Button } from '../../components/ui/controls'
 import { countLabel, dayLabel, PAGE_SIZE, type Headline, type Page } from './api'
 
@@ -9,6 +10,16 @@ export function Priority({ level }: Pick<Headline, 'level'>) {
   return <span className={'priority level-' + level}>
     <Icon size={12} fill="currentColor"/>{level === 'A' ? '重大' : '重要'}
   </span>
+}
+
+export function NewsSummary({ item, open, related }: { item: Headline, open: (id: string) => void, related?: boolean }) {
+  const text = item.title || item.preview
+  return <>
+    <button className="open-news" aria-label={'阅读电报 · ' + text} onClick={() => open(item.id)}/>
+    <span className={related ? 'line-clamp-2' : 'summary line-clamp-2 level-' + item.level}>
+      <SecurityText text={text} stocks={item.stocks}/>
+    </span>
+  </>
 }
 
 type Props = {
@@ -25,7 +36,7 @@ type Props = {
 }
 
 export function NewsList({ page, offset, current, saved, monthly, pending, onScrollAway, select, goTo, clear }: Props) {
-  const selected = useRef<HTMLButtonElement>(null)
+  const selected = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const previous = useRef(page)
   const [fresh, setFresh] = useState<string[]>([])
@@ -58,8 +69,8 @@ export function NewsList({ page, offset, current, saved, monthly, pending, onScr
       onScroll={e => onScrollAway(e.currentTarget.scrollTop > 12)}>
       {page.items.map(item => {
         const active = item.id === current
-        return <button key={item.id} className="headline" data-new={fresh.includes(item.id)} ref={active ? selected : undefined}
-          aria-current={active} onClick={() => select(item.id)}>
+        return <div key={item.id} className="headline" data-new={fresh.includes(item.id)} ref={active ? selected : undefined}
+          aria-current={active}>
           <span className="meta">
             <time>{monthly && dayLabel(item.month, item.day) + ' '}{item.time}</time>
             <Priority level={item.level}/>
@@ -67,8 +78,8 @@ export function NewsList({ page, offset, current, saved, monthly, pending, onScr
               data-channel={item.channels.find(c => c !== 'all' && c !== 'red')}>{item.topic}</span>}
             {saved.includes(item.id) && <Bookmark className="ml-auto text-primary" size={13} fill="currentColor"/>}
           </span>
-          <span className={'summary line-clamp-2 level-' + item.level}>{item.title || item.preview}</span>
-        </button>
+          <NewsSummary item={item} open={select}/>
+        </div>
       })}
     </div>
     <footer className="pagination">

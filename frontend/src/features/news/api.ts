@@ -24,10 +24,11 @@ export type Headline = {
   level: 'A' | 'B' | 'C'
   topic: string | null
   channels: Channel[]
+  stocks: Ref[]
 }
 export type Page = { total: number, offset: number, counts: Partial<Record<Channel, number>>, items: Headline[] }
 export type Detail = {
-  article: Headline & Options & { body: string }
+  article: Headline & { body: string, subjects: Ref[] }
   related: Headline[]
 }
 

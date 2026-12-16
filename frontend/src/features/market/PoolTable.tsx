@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Star } from 'lucide-react'
+import { SecurityLink } from '../../components/SecurityLink'
 
 export type PoolRow = {
   thscode: string
@@ -65,10 +66,15 @@ function Row({ row, up, entered, starred, disabled, toggle }: Omit<Props, 'rows'
           <Star size={15} fill={selected ? 'currentColor' : 'none'}/>
         </button>
       </td>
-      <th scope="row"><button className="pool-name" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-        <span><b>{label}{entered.has(row.thscode) && <i>新</i>}</b><small>{row.thscode}</small></span>
-        <ChevronDown size={13}/>
-      </button></th>
+      <th scope="row"><div className="pool-name">
+        <SecurityLink code={row.thscode}>
+          <span><b>{label}{entered.has(row.thscode) && <i>新</i>}</b><small>{row.thscode}</small></span>
+        </SecurityLink>
+        <button aria-expanded={expanded} onClick={() => expand(!expanded)}
+          title={(expanded ? '收起' : '展开') + '详情 · ' + label}>
+          <ChevronDown size={15}/>
+        </button>
+      </div></th>
       {columns.map(([key]) => key === 'name' ? null :
         <td key={key} data-field={key}>
           {key === 'limit_up_reason' && row.limit_up_reason ?

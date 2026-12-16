@@ -38,12 +38,12 @@ class Headline(BaseModel):
     preview: str
     channels: list[str]
     topic: str | None
+    stocks: list[Reference]
 
 
 class Article(Headline):
     body: str
     subjects: list[Reference]
-    stocks: list[Reference]
 
 
 class Detail(BaseModel):

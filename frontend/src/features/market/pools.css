@@ -63,13 +63,16 @@
 .pool-star button { display: grid; place-items: center; width: 28px; height: 32px; color: color-mix(in srgb, var(--faint) 65%, transparent); }
 .pool-star button:enabled:hover, .pool-star button[aria-pressed=true] { color: var(--amber); }
 .pool-name { gap: 6px; text-align: left; font-weight: 400; line-height: 1.5; }
+.pool-name a.security-link { text-decoration: none; }
+.pool-name a.security-link:not(:hover) { color: var(--ink); }
 .pool-name b, .pool-name small { display: block; }
 .pool-name b { font-weight: 600; font-size: 14px; }
 .pool-name i { margin-left: 5px; font-size: 11px; font-style: normal; color: var(--side); }
-.pool-name small, .pool-name svg { color: var(--faint); font-size: 12px; }
-.pool-name svg { opacity: 0; }
-.pool-line:hover .pool-name svg, .pool-name[aria-expanded=true] svg { opacity: 1; }
-.pool-name[aria-expanded=true] svg { transform: rotate(180deg); }
+.pool-name small { font-size: 12px; }
+.pool-name svg { color: var(--faint); }
+.pool-name button { display: grid; place-items: center; width: 28px; height: 34px; border-radius: 6px; }
+.pool-name button:hover { background: var(--wash); }
+.pool-name button[aria-expanded=true] svg { transform: rotate(180deg); }
 .pool-table tr > :last-child { padding-right: var(--pad); }
 .pool-table tr > [data-field=limit_up_reason] { width: 26%; text-align: left; padding-left: 24px; }
 .pool-reason { display: block; text-align: left; max-width: 26cqw; text-overflow: ellipsis; overflow: hidden; color: var(--body); font-size: 13px; }

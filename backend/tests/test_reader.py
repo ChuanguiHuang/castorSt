@@ -93,16 +93,33 @@ def archive_api(tmp_path, monkeypatch):
     def fetch(path="/api/news", **params):
         return asyncio.run(request(path, params))
 
-    def publish(day, key):
+    def publish(day, key, stocks=None):
         stamp = datetime.fromisoformat(day + "T12:10:20+08:00")
         path = tmp_path / "parquet/cls" / stamp.strftime("%Y/%m/%Y%m%d.parquet")
         path.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(pa.Table.from_pylist([dict(
             id=key, published_at=stamp, level="B", title="新闻" + key, content="正文" + key,
-            source_channels=["all"], subject_refs_all=[], stock_refs_all=[],
+            source_channels=["all"], subject_refs_all=[], stock_refs_all=stocks or [],
         )]), path)
 
     return fetch, publish
+
+
+def test_headlines_share_only_their_own_cls_securities_with_details(archive_api):
+    fetch, publish = archive_api
+    index = {"StockID": "sh000001", "name": "上证指数"}
+    bank = {"StockID": "sz000001", "name": "平安银行"}
+    publish("2026-11-12", "one", [index, bank])
+    publish("2026-11-13", "two", [index])
+    publish("2026-11-14", "none")
+    items = {item["id"]: item for item in fetch(month="2026-11").json()["items"]}
+    detail = fetch("/api/news/one", month="2026-11").json()
+    assert items["one"]["stocks"] == detail["article"]["stocks"] == [
+        {"id": "sh000001", "name": "上证指数"}, {"id": "sz000001", "name": "平安银行"}]
+    assert items["none"]["stocks"] == []
+    assert detail["related"][0]["stocks"] == items["two"]["stocks"] == items["one"]["stocks"][:1]
+    assert "body" not in items["one"] and "subjects" not in items["one"]
+    assert fetch(month="2026-11", stock="sz000001").json()["items"] == [items["one"]]
 
 
 def test_archive_calendar_discovers_actual_months(archive_api):
