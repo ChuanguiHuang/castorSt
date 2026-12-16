@@ -1,4 +1,4 @@
-"""Fuyao A-share requests. No key or request headers in error reports."""
+"""Fuyao stock and ETF requests. No key or request headers in error reports."""
 from datetime import date, datetime, time
 from time import monotonic
 
@@ -63,19 +63,42 @@ class THSClient(requests.Session):
             raise DataError("交易日历为空")
         return {datetime.strptime(x["date"], "%Y%m%d").date() for x in rows}
 
-    def quotes(self, codes, previous):
+    def quotes(self, codes, previous, *, etfs=None):
+        etfs = etfs or {}
+        if not etfs:
+            return self._quotes(codes, previous)
+        result = {}
+        failure = None
+        for funds in (False, True):
+            group = [code for code in codes if (code in etfs) == funds]
+            if not group:
+                continue
+            try:
+                result.update(self._quotes(group, previous, etfs if funds else None))
+            except DataError as exc:
+                # save_quotes retains missing rows and flags only those codes as stale.
+                failure = exc
+        if failure and not result:
+            raise failure
+        return result
+
+    def _quotes(self, codes, previous, etfs=None):
         result = {}
         lookups = 0
-        for start in range(0, len(codes), 500):
+        size = 100 if etfs else 500
+        for start in range(0, len(codes), size):
             # An omitted thscodes would request market-wide data.
-            group = codes[start:start + 500]
-            data = self.fetch("a-share/prices/snapshot", thscodes=",".join(group))
+            group = codes[start:start + size]
+            if etfs:
+                data = self.fetch("fund/market/snapshot", thscode=",".join(group))
+            else:
+                data = self.fetch("a-share/prices/snapshot", thscodes=",".join(group))
             received = datetime.now(SH).isoformat()
             for row in items(data):
                 code = row.get("thscode")
                 if code not in group or code in result:
                     raise DataError("快照含未请求或重复代码")
-                name = row.get("name") or previous.get(code, {}).get("name")
+                name = etfs[code] if etfs else row.get("name") or previous.get(code, {}).get("name")
                 if not name and lookups < 3:
                     lookups += 1
                     try:

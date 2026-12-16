@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Check, GripVertical, ListPlus, MinusCircle, Plus, Search, X } from 'lucide-react'
 import { Button } from '../../components/ui/controls'
-import { MarketError, save, search, type Quotes, type Stock } from './api'
+import { MarketError, normalizeCode, save, search, type Quotes, type Stock } from './api'
 
 type Props = {
   initial: Quotes
@@ -33,18 +33,19 @@ function SearchStocks({ stocks, add }: { stocks: Stock[], add: (matches: Stock[]
   return <>
     <label className="market-search">
       <Search size={17}/>
-      <input placeholder="搜索股票名称或代码" aria-label="搜索股票名称或代码" maxLength={40}
+      <input placeholder="搜索股票或 ETF 名称、代码" aria-label="搜索股票或 ETF 名称、代码" maxLength={40}
         value={input} onChange={e => setInput(e.target.value)}/>
       {input && <Button title="清空搜索" onClick={() => setInput('')}><X size={15}/></Button>}
     </label>
     {input.trim() && <div className="stock-results">
       {query !== input.trim() || matches.isPending ? <p>搜索中…</p> :
         matches.error ? <p role="alert">{matches.error.message} <button onClick={() => void matches.refetch()}>重试</button></p> :
-        !matches.data?.length ? <p>没有找到匹配的 A 股</p> :
+        !matches.data?.length ? <p>没有找到匹配的 A 股或 ETF</p> :
         matches.data.map(stock => {
           const included = stocks.some(row => row.thscode === stock.thscode)
           return <button key={stock.thscode} disabled={included} onClick={() => add([stock])}>
-            <b>{stock.name}</b><span>{stock.thscode}</span>
+            <b title={stock.name ?? undefined}>{stock.name}</b><span>{stock.thscode}
+              {stock.asset_type === 'fund-etf' && <em className="etf-tag">ETF</em>}</span>
             {included ? <><Check size={14}/>已添加</> : <><Plus size={14}/>添加</>}
           </button>
         })}
@@ -59,10 +60,10 @@ function Batch({ add, stocks, done }: { add: (matches: Stock[]) => void, stocks:
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
   async function importCodes() {
-    const list = [...new Set(text.toUpperCase().split(/[\s,，、;；]+/).filter(Boolean))]
+    const list = [...new Set(text.split(/[\s,，、;；]+/).filter(Boolean).map(normalizeCode))]
     const invalid = list.filter(code => !/^\d{6}(\.(SH|SZ|BJ))?$/.test(code))
     if (!list.length || invalid.length) {
-      setMessage(invalid.length ? '格式有误：' + invalid.join('、') : '请粘贴股票代码')
+      setMessage(invalid.length ? '格式有误：' + invalid.join('、') : '请粘贴股票或 ETF 代码')
       return
     }
     const controller = new AbortController()
@@ -77,13 +78,13 @@ function Batch({ add, stocks, done }: { add: (matches: Stock[]) => void, stocks:
         if (i) await new Promise(resolve => setTimeout(resolve, 240))
         const matches = await search(code, controller.signal)
         if (matches.length !== 1) {
-          setMessage('无法唯一匹配 A 股 ' + code + '，请核对后重试')
+          setMessage('无法唯一匹配股票或 ETF ' + code + '，请核对后重试')
           return
         }
         if (!codes.has(matches[0].thscode)) found.push(matches[0])
         codes.add(matches[0].thscode)
       }
-      if (!found.length) { setMessage('这些股票已在自选中'); return }
+      if (!found.length) { setMessage('这些代码已在自选中'); return }
       add(found)
       done()
     } catch (e) {
@@ -91,8 +92,8 @@ function Batch({ add, stocks, done }: { add: (matches: Stock[]) => void, stocks:
     } finally { setBusy(false) }
   }
   return <div className="stock-batch">
-    <textarea aria-label="批量股票代码" value={text} disabled={busy}
-      placeholder={'粘贴代码，用逗号、空格或换行分隔\n例如 600519, 000001.SZ, 300750'}
+    <textarea aria-label="批量股票和 ETF 代码" value={text} disabled={busy}
+      placeholder={'粘贴代码，用逗号、空格或换行分隔\n例如 600519, 000001.SZ, 588170.SH'}
       onChange={e => { setText(e.target.value); setMessage('') }}/>
     <div><span role="status">{message}</span>
       <Button size="sm" variant="soft" disabled={!text.trim() || busy} onClick={importCodes}>校验并添加</Button>
@@ -145,7 +146,7 @@ export function WatchlistEditor({ initial, mode, close, saved, reload }: Props) 
         panel.querySelector<HTMLElement>(mode === 'add' ? 'input' : 'h2')?.focus()
       }} onPointerDownOutside={e => { if (modified) e.preventDefault() }}>
         <header>
-          <Dialog.Title tabIndex={-1}>{mode === 'add' ? '添加股票' : '管理自选'}</Dialog.Title>
+          <Dialog.Title tabIndex={-1}>{mode === 'add' ? '添加股票或 ETF' : '管理自选'}</Dialog.Title>
           <Button size="sm" onClick={() => showBatch(!batch)} disabled={saving}>
             {batch ? <Search size={15}/> : <ListPlus size={17}/>}{batch ? '返回搜索' : '批量导入'}
           </Button>
@@ -179,16 +180,17 @@ export function WatchlistEditor({ initial, mode, close, saved, reload }: Props) 
               setDrop(undefined)
               if (next != null && !saving) move(i, next)
             }} onLostPointerCapture={() => setDrop(undefined)}><GripVertical size={17}/></span>
-            <b>{row.name || row.thscode.slice(0, 6)}</b><span>{row.thscode}</span>
+            <b title={row.name ?? undefined}>{row.name || row.thscode.slice(0, 6)}</b><span>{row.thscode}
+              {row.asset_type === 'fund-etf' && <em className="etf-tag">ETF</em>}</span>
             <Button title={'上移 ' + row.thscode} disabled={i === 0 || saving} onClick={() => move(i, i-1)}><ArrowUp size={15}/></Button>
             <Button title={'下移 ' + row.thscode} disabled={i === stocks.length-1 || saving} onClick={() => move(i, i+1)}><ArrowDown size={15}/></Button>
             <Button title={'移除 ' + row.thscode} disabled={saving} onClick={() => update(stocks.filter(s => s !== row))}>
               <MinusCircle size={16}/>
             </Button>
           </li>)}
-          {!stocks.length && <li className="watch-none">列表为空，可搜索或批量添加股票</li>}
+          {!stocks.length && <li className="watch-none">列表为空，可搜索或批量添加股票和 ETF</li>}
         </ol>
-        {clear && <p role="alert">清空后将停止采集个股行情，确认清空全部自选？</p>}
+        {clear && <p role="alert">清空后将停止采集自选行情，确认清空全部自选？</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
           <span>{modified ? '有未保存的更改' : '保存后将在下一轮采集生效'}</span>

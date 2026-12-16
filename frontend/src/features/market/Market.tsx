@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownRight, ArrowUpRight, ListFilter, LockKeyhole, LogOut, Menu, Minus, PanelLeftOpen, Plus, RefreshCw, Search, Star, X } from 'lucide-react'
 import { Button, Notice } from '../../components/ui/controls'
-import { getQuotes, login, logout, needsLogin, phases, type Quotes } from './api'
+import { getQuotes, login, logout, needsLogin, normalizeCode, phases, type Quotes } from './api'
 import { QuotesTable } from './Quotes'
 import { WatchlistEditor } from './WatchlistEditor'
 import './market.css'
@@ -52,7 +52,7 @@ function MarketLogin({ onLogin }: { onLogin: () => Promise<void> }) {
   }}>
     <LockKeyhole size={25} className="text-primary"/>
     <h2>登录我的自选</h2>
-    <p>输入访问码，查看实时行情并管理自选股票。</p>
+    <p>输入访问码，查看并管理自选股票和 ETF。</p>
     <label className="market-search">
       <input type="password" name="code" aria-label="自选访问码" placeholder="自选访问码"
         autoComplete="current-password" required disabled={busy}/>
@@ -107,14 +107,15 @@ export function Market({ narrow, showSide, openMenu }: Props) {
   const cached = last.current
   const rows = oldDay ? [] : data?.rows.map(row => offline && cached?.day === data.day ?
     cached.rows.find(item => item.thscode === row.thscode) ?? row : row) ?? []
-  const needle = term.trim().toUpperCase()
-  const visible = rows.filter(row => !needle || (row.thscode + ' ' + (row.name ?? '')).toUpperCase().includes(needle))
+  const needle = normalizeCode(term)
+  const visible = rows.filter(row => !needle || (needle === 'ETF' ? row.asset_type === 'fund-etf' :
+    (row.thscode + ' ' + (row.name ?? '')).toUpperCase().includes(needle)))
   const source = Math.max(0, ...rows.map(row => row.source_time ?? 0))
   const late = data?.state === 'error' || rows.some(row => row.stale)
   const phase = oldDay ? 'unknown' : data?.phase ?? 'unknown'
   const status = locked ? '待登录' : offline ? '连接异常' : late ? '行情延迟' : phases[phase]
   const add = <button className="market-primary" disabled={!data} onClick={() => setEdit('add')}>
-    <Plus size={17}/>添加股票
+    <Plus size={17}/>添加自选
   </button>
   return <section className="market-workspace" aria-label="我的自选">
     <header className="market-header">
@@ -151,7 +152,7 @@ export function Market({ narrow, showSide, openMenu }: Props) {
         {visible.length ? <QuotesTable rows={visible}/> :
           <div className="market-empty">
             <Star size={32} strokeWidth={1.35}/>
-            <h2>{oldDay ? '等待今日行情' : rows.length ? '未找到匹配的自选' : '还没有自选股票'}</h2>
+            <h2>{oldDay ? '等待今日行情' : rows.length ? '未找到匹配的自选' : '还没有自选'}</h2>
             {rows.length ? <button onClick={() => setTerm('')}>清除筛选</button> : !oldDay && add}
           </div>}
         {(!!rows.length || data.public) && <footer className="market-source">
@@ -162,7 +163,7 @@ export function Market({ narrow, showSide, openMenu }: Props) {
         {edit && <WatchlistEditor initial={data} mode={edit} close={() => setEdit(undefined)}
           reload={reload} saved={async count => {
             await reload()
-            setMessage('已保存 ' + count + ' 只自选股票')
+            setMessage('已保存 ' + count + ' 只自选')
           }}/>}
       </>}
     {message && <div className="market-toast" role="status">{message}</div>}

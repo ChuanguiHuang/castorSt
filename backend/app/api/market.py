@@ -49,4 +49,4 @@ def update(edit: WatchlistEdit):
 @router.get("/search")
 def search(q: str = Query(min_length=1, max_length=40)):
     rows = run(watchlist.securities.search, q)
-    return [{"thscode": code, "name": name} for code, name in rows.items()]
+    return [{"thscode": code, **security} for code, security in rows.items()]

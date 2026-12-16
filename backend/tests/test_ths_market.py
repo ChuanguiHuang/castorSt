@@ -8,12 +8,13 @@ import pytest
 
 from backend.app.collectors.ths.archive import DATASETS, POOLS, archive, directory, verified
 from backend.app.collectors.ths.client import DataError, THSClient
-from backend.app.collectors.ths.market import Market, SH, codes_from, connect, expiry, settings
+from backend.app.collectors.ths.market import Market, SH, codes_from, connect, expiry, settings, watchlist_config
 from backend.app.collectors.ths.scheduler import Scheduler
 
 
 DAY = date(2026, 12, 15)
 A, B = "600519.SH", "000001.SZ"
+ETF = "588170.SH"
 
 
 def test_watchlist(tmp_path):
@@ -30,6 +31,37 @@ def test_empty_never_requests_market(monkeypatch):
     with THSClient("fake") as client:
         monkeypatch.setattr(client, "fetch", lambda *a, **k: pytest.fail("unexpected HTTP"))
         assert client.quotes([], {}) == {}
+
+
+def test_etf_only_batches_and_mixed_quotes(monkeypatch):
+    client = THSClient("fake")
+    calls = []
+    funds = {f"{588170+i}.SH": f"ETF{i}" for i in range(101)}
+
+    def fetch(path, **params):
+        fund = path == "fund/market/snapshot"
+        assert set(params) == ({"thscode"} if fund else {"thscodes"})
+        group = params["thscode" if fund else "thscodes"].split(",")
+        calls.append((path, len(group)))
+        assert all((code in funds) == fund for code in group)
+        return dict(timestamp=678 if fund else 123, item=[
+            dict(thscode=c, last_price=0.819, volume=123, name=None if fund else "股票") for c in group])
+
+    monkeypatch.setattr(client, "fetch", fetch)
+    assert len(client.quotes(list(funds), {}, etfs=funds)) == 101
+    assert calls == [("fund/market/snapshot", 100), ("fund/market/snapshot", 1)]
+    quotes = client.quotes([ETF, A], {}, etfs={ETF: "科创半导体ETF华夏"})
+    assert quotes[ETF]["name"] == "科创半导体ETF华夏" and quotes[ETF]["last_price"] == 0.819
+    assert quotes[A]["source_time"] == 123 and quotes[ETF]["source_time"] == 678
+    assert calls[-2:] == [("a-share/prices/snapshot", 1), ("fund/market/snapshot", 1)]
+
+
+def test_invalid_etf_config(tmp_path):
+    path = tmp_path / "watchlist.json"
+    for etfs in ([], {B: "ETF"}, {A: ""}):
+        path.write_text(json.dumps({"stocks": [A], "etfs": etfs}))
+        with pytest.raises(ValueError):
+            watchlist_config(path)
 
 
 def test_batch_size_and_code_filter(monkeypatch):
@@ -266,3 +298,37 @@ def test_real_redis_pool_rollback(market, tmp_path):
     assert not Scheduler(client, market, tmp_path, {}).collect("limit_down", day)
     assert market.pool("limit_down", day) == good
     assert market.db.expiretime(market.key("limit_down", day)) == expiry(day)
+
+
+@pytest.mark.parametrize("failed", [A, ETF])
+def test_mixed_redis_failure_isolation_and_recovery(market, tmp_path, monkeypatch, failed):
+    day = datetime.now(SH).date()
+    stamp = int(datetime.combine(day, time(10), SH).timestamp() * 1000)
+    config = tmp_path / "config/watchlist.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"stocks": [ETF, A], "etfs": {ETF: "科创半导体ETF华夏"}}))
+    client = THSClient("fake")
+    failing = None
+
+    def fetch(path, **params):
+        code = params.get("thscode", params.get("thscodes"))
+        if code == failing:
+            raise DataError("暂时无报价")
+        row = dict(thscode=code, volume=50, name="股票", last_price=0.819 if code == ETF else 1500)
+        return dict(timestamp=stamp, item=[row])
+
+    monkeypatch.setattr(client, "fetch", fetch)
+    worker = Scheduler(client, market, tmp_path, {})
+    assert worker.collect("quotes", day)
+    failing = failed
+    stamp += 3000
+    assert not worker.collect("quotes", day)
+    reopened = Market(connect(settings()), market.prefix)
+    assert reopened.statuses(day)["quotes"]["missing"] == [failed]
+    assert reopened.quotes(day)[failed]["source_time"] == stamp - 3000
+    assert reopened.quotes(day)[A if failed == ETF else ETF]["source_time"] == stamp
+    failing = None
+    assert Scheduler(client, reopened, tmp_path, {}).collect("quotes", day)
+    assert reopened.quotes(day)[ETF]["last_price"] == 0.819
+    assert reopened.statuses(day)["quotes"]["state"] == "ok"
+    assert reopened.db.expiretime(reopened.key("quotes", day)) == expiry(day)

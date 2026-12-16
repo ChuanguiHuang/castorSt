@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 
-export type Stock = { thscode: string, name: string | null }
+export type Stock = { thscode: string, name: string | null, asset_type: 'a-share' | 'fund-etf' }
+export const normalizeCode = (input: string) =>
+  input.trim().toUpperCase().replace(/^(SH|SZ|BJ)[:：](\d{6})$/, '$2.$1')
 export type Watchlist = { version: string, stocks: string[] }
 export type Quote = Stock & {
   stale: boolean

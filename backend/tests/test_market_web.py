@@ -21,6 +21,8 @@ BASE = "http://127.0.0.1:5173"
 HEADERS = {"Origin": BASE, "X-CastorSt": "watchlist"}
 URL = "/api/market/watchlist"
 A, B, C = "600519.SH", "000001.SZ", "000858.SZ"
+ETF = "588170.SH"
+ETF_NAME = "科创半导体ETF华夏"
 
 
 class LocalClient:
@@ -48,6 +50,14 @@ def web(monkeypatch, tmp_path):
 
     def fake_fetch(self, endpoint, **params):
         assert endpoint == "meta/tickers/search"
+        assert params["asset_type"] == "a-share,fund-etf"
+        if params["q"] in (ETF_NAME, "588170", ETF):
+            return {"item": [
+                dict(thscode=ETF, name=ETF_NAME, asset_type="fund-etf"),
+                dict(thscode="588170.SZ", name="场外基金", asset_type="fund-otc"),
+                dict(thscode="588171.SH", name="其他基金", asset_type="fund-lof"),
+                dict(thscode="588172.SH", name="已退市", asset_type="fund-etf", end_date="20251231"),
+            ]}
         return {"item": [
             dict(thscode=C, name="五粮液", asset_type="a-share"),
             dict(thscode="000858.SH", name="指数", asset_type="index"),
@@ -61,7 +71,7 @@ def web(monkeypatch, tmp_path):
 def test_search_save_reload_and_conflict(web):
     original = web.get(URL).json()
     match = web.get("/api/market/search", params={"q": "五粮液"})
-    assert match.json() == [{"thscode": C, "name": "五粮液"}]
+    assert match.json() == [{"thscode": C, "name": "五粮液", "asset_type": "a-share"}]
     assert match.headers["cache-control"] == "no-store"
     changed = web.put(URL, json={**original, "stocks": [B, C.lower(), A, C]})
     assert changed.status_code == 200
@@ -177,7 +187,7 @@ def test_concurrent_edits_only_one_wins(web):
 
 def test_batch_from_cold_cache_and_failed_replace(web, monkeypatch):
     def lookup(code):
-        return {C: "五粮液", "600036.SH": "招商银行"}
+        return {c: {"name": n, "asset_type": "a-share"} for c, n in [(C, "五粮液"), ("600036.SH", "招商银行")]}
 
     monkeypatch.setattr(watchlist, "lookup", lookup)
     loaded = web.get(URL).json()
@@ -191,6 +201,31 @@ def test_batch_from_cold_cache_and_failed_replace(web, monkeypatch):
         scoped.setattr(watchlist.os, "replace", fail)
         assert web.put(URL, json={**result.json(), "stocks": []}).status_code == 503
     assert web.get(URL).json() == result.json()
+
+
+@pytest.mark.parametrize("query", [ETF_NAME, "588170", ETF, "SH:588170"])
+def test_etf_search(web, query):
+    result = web.get("/api/market/search", params={"q": query})
+    assert result.json() == [{"thscode": ETF, "name": ETF_NAME, "asset_type": "fund-etf"}]
+
+
+def test_etf_save_reload_reorder_and_remove(web, monkeypatch):
+    original = web.get(URL).json()
+    mixed = web.put(URL, json={**original, "stocks": [A, ETF, B, ETF]}).json()
+    assert mixed["stocks"] == [A, ETF, B]
+    assert json.loads(watchlist.path().read_text())["etfs"] == {ETF: ETF_NAME}
+    watchlist.securities.cache.clear()
+    monkeypatch.setattr(watchlist, "lookup", lambda _: pytest.fail("unexpected metadata request"))
+    changed = web.put(URL, json={**mixed, "stocks": [ETF, B, A]}).json()
+    def offline():
+        raise RedisConnectionError()
+
+    monkeypatch.setattr(market_reader, "reader", offline)
+    rows = web.get("/api/market/quotes").json()["rows"]
+    assert rows[0]["name"] == ETF_NAME and rows[0]["asset_type"] == "fund-etf"
+    assert rows[1]["asset_type"] == "a-share"
+    assert web.put(URL, json={**changed, "stocks": [A, B]}).json() == original
+    assert json.loads(watchlist.path().read_text()) == {"stocks": [A, B]}
 
 
 def test_quotes_filter_to_config_and_day(web, monkeypatch):

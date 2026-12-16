@@ -74,6 +74,7 @@
 .quotes-table tbody tr:hover :is(th,td) { background: color-mix(in srgb, var(--brand) 3%, var(--paper)); }
 .quotes-table tbody th { font-weight: 400; min-width: 133px; }
 .quotes-table strong { font-size: 15px; font-weight: 600; }
+.etf-tag { margin-left: 6px; padding: 1px 4px; font: 600 10px/1.4 system-ui; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); }
 .quotes-table th span span, .full-stock > span { display: block; font-size: 12px; margin-top: 3px; color: var(--faint); }
 .quotes-table small { color: var(--gold-text); font-size: 11px; margin-left: 6px; }
 .quotes-table td:nth-child(2) > span { padding: 4px 5px; margin-right: -5px; border-radius: 5px; font-size: 16px; font-weight: 600; }
@@ -105,7 +106,8 @@
 .watch-editor li[data-over=true] { background: var(--accent-soft); }
 .stock-handle { color: var(--faint); cursor: grab; touch-action: none; user-select: none; padding: 10px 8px 10px 0; }
 .stock-handle:active { cursor: grabbing; color: var(--accent-text); }
-.watch-editor b { font-weight: 550; color: var(--ink); }
+.watch-editor b { font-weight: 550; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-editor b + span, .watch-editor li button { flex-shrink: 0; white-space: nowrap; }
 .watch-editor b + span { color: var(--faint); font-size: 12px; margin-left: 8px; margin-right: auto; }
 .watch-editor li button:last-child:hover { color: var(--alert-text); }
 .watch-none { justify-content: center; color: var(--faint); font-size: 13px; }
@@ -143,6 +145,7 @@
   .quotes-table thead button { gap: 2px; }
   .quotes-table tbody :is(td,th) { height: 63px; }
   .compact-stock { display: flex; align-items: center; gap: 3px; }
+  .compact-stock strong { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
   .compact-stock > svg { color: var(--faint); }
   .compact-stock[aria-expanded=true] svg { transform: rotate(180deg); }
   .compact-detail { display: table-row; }

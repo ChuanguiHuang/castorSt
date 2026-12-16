@@ -33,7 +33,7 @@ def prepare():
     return path
 
 
-def codes_from(path: Path):
+def watchlist_config(path: Path):
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("stocks"), list):
         raise ValueError("自选配置需要 stocks 列表")
@@ -41,9 +41,18 @@ def codes_from(path: Path):
     for value in data["stocks"]:
         code = value.strip().upper() if isinstance(value, str) else ""
         if not CODE.fullmatch(code):
-            raise ValueError("请配置完整的六位股票代码和交易所后缀")
+            raise ValueError("请配置完整的六位证券代码和交易所后缀")
         codes.append(code)
-    return list(dict.fromkeys(codes))
+    codes = list(dict.fromkeys(codes))
+    etfs = data.get("etfs", {})
+    if (not isinstance(etfs, dict) or not etfs.keys() <= set(codes)
+            or any(not isinstance(name, str) or not name.strip() for name in etfs.values())):
+        raise ValueError("etfs 需要包含自选中的 ETF 代码和名称")
+    return codes, etfs
+
+
+def codes_from(path: Path):
+    return watchlist_config(path)[0]
 
 
 def settings():

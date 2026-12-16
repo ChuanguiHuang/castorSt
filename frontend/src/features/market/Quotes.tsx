@@ -16,15 +16,16 @@ function compare(a: Quote, b: Quote, { key, asc }: Sort) {
   return (asc ? 1 : -1) * (typeof l === 'number' ? l - Number(r) : l.localeCompare(String(r), 'zh-CN'))
 }
 
-function display(key: Key, value: number | undefined) {
+function display(key: Key, value: number | undefined, etf: boolean) {
   if (value == null) return '—'
   if (key === 'turnover' || key === 'volume') {
-    const unit = key === 'volume' ? '股' : ''
+    const unit = key === 'volume' ? (etf ? '份' : '股') : ''
     return (value >= 1e8 ? (value / 1e8).toFixed(2) + '亿' :
       value >= 1e4 ? (value / 1e4).toFixed(2) + '万' : value.toLocaleString('zh-CN')) + unit
   }
   const plus = (key === 'price_change' || key === 'price_change_ratio_pct') && value > 0
-  return (plus ? '+' : '') + value.toFixed(2) + (key === 'price_change_ratio_pct' ? '%' : '')
+  const percent = key === 'price_change_ratio_pct'
+  return (plus ? '+' : '') + value.toFixed(etf && !percent ? 3 : 2) + (percent ? '%' : '')
 }
 
 function Value({ row, field }: { row: Quote, field: Exclude<Key, 'name'> }) {
@@ -43,14 +44,15 @@ function Value({ row, field }: { row: Quote, field: Exclude<Key, 'name'> }) {
   const color = ['last_price', 'price_change', 'price_change_ratio_pct'].includes(field) ?
     sign > 0 ? 'up' : sign < 0 ? 'down' : '' : ''
   return <span ref={node} className={color} title={value == null ? undefined : String(value)}>
-    {display(field, value)}
+    {display(field, value, row.asset_type === 'fund-etf')}
   </span>
 }
 
 function QuoteRow({ row }: { row: Quote }) {
   const [expanded, setExpanded] = useState(false)
-  const name = <><strong>{row.name || row.thscode.slice(0, 6)}</strong>
-    {row.stale && <small>延迟</small>}<span>{row.thscode}</span></>
+  const name = <><strong title={row.name ?? undefined}>{row.name || row.thscode.slice(0, 6)}</strong>
+    {row.stale && <small>延迟</small>}<span>{row.thscode}
+      {row.asset_type === 'fund-etf' && <em className="etf-tag">ETF</em>}</span></>
   return <>
     <tr>
       <th scope="row">
@@ -78,7 +80,7 @@ export function QuotesTable({ rows }: { rows: Quote[] }) {
   }
   const list = sort ? [...rows].sort((a, b) => compare(a, b, sort)) : rows
   return <div className="quotes-scroll">
-    <table aria-label="自选股票行情" className="quotes-table">
+    <table aria-label="自选股票和 ETF 行情" className="quotes-table">
       <thead><tr>{columns.map(([field, label]) => {
         const active = sort?.key === field
         const Icon = !active ? ArrowUpDown : sort.asc ? ArrowUp : ArrowDown

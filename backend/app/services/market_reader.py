@@ -10,7 +10,7 @@ from redis.exceptions import RedisError
 
 from backend.app.collectors.ths.market import Market, PASSWORD, SH, settings
 from backend.app.collectors.ths.scheduler import market_open
-from backend.app.services.watchlist import securities, watchlist
+from backend.app.services.watchlist import load_watchlist, securities
 
 
 @lru_cache(maxsize=1)
@@ -37,13 +37,13 @@ def session(now, trading):
 
 
 def quotes():
-    config = watchlist()
+    config, etfs = load_watchlist()
     now = datetime.now(SH)
     day = now.date()
     try:
         market = reader()
         prices = market.quotes(day)
-        raw = market.db.hget("market:status:quotes", "quotes")
+        raw = market.db.hget(f"{market.prefix}:status:quotes", "quotes")
         state = json.loads(raw) if raw else {}
         if state.get("day") != day.isoformat():
             state = {}
@@ -59,7 +59,8 @@ def quotes():
         if stamp and datetime.fromtimestamp(stamp / 1000, SH).date() != day:
             row, stamp = {}, None
         late = phase == "live" and bool(stamp) and now.timestamp() - stamp / 1000 > 15
-        rows.append({**row, "thscode": code, "name": row.get("name") or securities.name(code),
+        rows.append({**row, "thscode": code, "name": row.get("name") or etfs.get(code) or securities.name(code),
+                     "asset_type": "fund-etf" if code in etfs else "a-share",
                      "stale": late or code in unavailable})
     return {**config, "day": day.isoformat(), "phase": phase, "state": state.get("state"),
             "received_at": state.get("at"), "rows": rows}

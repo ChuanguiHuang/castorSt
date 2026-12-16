@@ -5,7 +5,7 @@ from datetime import time
 
 from backend.app.collectors.ths.archive import POOLS, archive, directory
 from backend.app.collectors.ths.client import DataError
-from backend.app.collectors.ths.market import codes_from
+from backend.app.collectors.ths.market import watchlist_config
 
 
 CLOSE_START = time(15, 5)
@@ -42,8 +42,8 @@ class Scheduler:
     def collect(self, kind, day):
         try:
             if kind == "quotes":
-                codes = codes_from(self.root / "config/watchlist.json")
-                prices = self.client.quotes(codes, self.market.quotes(day))
+                codes, etfs = watchlist_config(self.root / "config/watchlist.json")
+                prices = self.client.quotes(codes, self.market.quotes(day), etfs=etfs)
                 return self.market.save_quotes(day, codes, prices)
             return self.market.save_pool(kind, day, self.client.pool(kind, day))
         except (ValueError, OSError, KeyError, TypeError) as exc:
