@@ -6,8 +6,10 @@ from uuid import uuid4
 
 import pytest
 
-from backend.app.collectors.ths.archive import DATASETS, POOLS, archive, directory, read_pool, verified
-from backend.app.collectors.ths.client import DataError, THSClient
+from backend.app.collectors.ths.archive import (
+    BOARD_FILES, DATASETS, POOLS, archive, atomic_write, directory, read_pool, verified,
+)
+from backend.app.collectors.ths.client import BOARDS, DataError, THSClient, board_counts
 from backend.app.collectors.ths.market import Market, SH, codes_from, connect, expiry, settings, watchlist_config
 from backend.app.collectors.ths.scheduler import Scheduler
 
@@ -120,15 +122,23 @@ def test_pages(monkeypatch):
         client.pool("limit_up", DAY)
 
 
+def board_data(kind, day=DAY):
+    rows = [{"thscode": A, "range_days": n} for n in [1, 3, 10]]
+    return dict(board_type=kind, trade_date=day.isoformat(), count=3, stock_count=1,
+                stock_items=rows if kind != "hot_money" else [],
+                hot_money_items=[] if kind != "hot_money" else [
+                    dict(name="甲", buying=12, rows=[dict(rows[0], hot_money_item_net_value=12)]),
+                    dict(name="乙", buying=-5, rows=[dict(rows[0], hot_money_item_net_value=-5)]),
+                ])
+
+
 def test_leaderboard(monkeypatch):
     client = THSClient("fake")
     wrong = False
 
     def fetch(url, **params):
         assert params["date"] == DAY.isoformat()
-        rows = [{"thscode": A, "range_days": n} for n in [1, 3, 10]]
-        return dict(board_type=params["board_type"], trade_date="2026-12-14" if wrong else params["date"],
-                    count=3, stock_count=1, stock_items=rows, hot_money_items=[{"rows": rows}])
+        return board_data(params["board_type"], DAY - timedelta(days=1) if wrong else DAY)
 
     monkeypatch.setattr(client, "fetch", fetch)
     assert len(client.leaderboard(DAY)["boards"]["all"]["stock_items"]) == 3
@@ -146,6 +156,39 @@ def test_incomplete_hot_money(monkeypatch):
         client.leaderboard(DAY)
 
 
+@pytest.mark.parametrize("count,stocks", [(1, 1), (3, 2)])
+def test_hot_money_counts_and_group_totals(count, stocks):
+    data = dict(board_data("hot_money"), count=count, stock_count=stocks)
+    assert board_counts(data, "hot_money", DAY) == dict(
+        count=count, stock_count=stocks, groups=2, rows=2, stocks=1)
+    group = data["hot_money_items"][0]
+    group["rows"].append(dict(thscode=None, ticker="111012", hot_money_item_net_value=-2))
+    with pytest.raises(DataError, match="净买入"):
+        board_counts(data, "hot_money", DAY)
+    group["buying"] = 10
+    assert board_counts(data, "hot_money", DAY)["stocks"] == 2
+    group["rows"][0]["hot_money_item_net_value"] = float("nan")
+    with pytest.raises(DataError, match="净买入"):
+        board_counts(data, "hot_money", DAY)
+
+
+@pytest.mark.parametrize("kind", BOARDS)
+def test_board_rejects_wrong_type_empty_and_missing_code(kind):
+    data = board_data(kind)
+    with pytest.raises(DataError, match="类型"):
+        board_counts(dict(data, board_type="wrong"), kind, DAY)
+    with pytest.raises(DataError, match="尚未发布"):
+        board_counts(dict(data, count=0, stock_count=0), kind, DAY)
+    if kind != "hot_money":
+        for updates in (dict(count=5), dict(stock_count=2)):
+            with pytest.raises(DataError, match="回报不符"):
+                board_counts(dict(data, **updates), kind, DAY)
+    row = (data["stock_items"] or data["hot_money_items"][0]["rows"])[0]
+    row["thscode"] = None
+    with pytest.raises(DataError, match="代码缺失"):
+        board_counts(data, kind, DAY)
+
+
 class Feed:
     broken = False
     empty = False
@@ -156,8 +199,9 @@ class Feed:
         return dict(trade_date=day.isoformat(), source_time=100,
                     total=0 if self.empty else 1, item=[] if self.empty else [{"thscode": A}])
 
-    def leaderboard(self, day):
-        return {"boards": {"all": {"count": 2}}}
+    def board(self, kind, day):
+        data = board_data(kind, day)
+        return data, board_counts(data, kind, day)
 
 
 def test_archive_retry_integrity_and_idempotence(tmp_path):
@@ -172,12 +216,56 @@ def test_archive_retry_integrity_and_idempotence(tmp_path):
     assert archive(fake, tmp_path, DAY) == final
     file = directory(tmp_path, DAY) / "limit_up.parquet"
     assert len(list(file.parent.glob("*.parquet"))) == 2
-    assert {p.name for p in file.parent.glob("*.json")} == {"manifest.json", "dragon_tiger.json"}
+    assert {p.name for p in file.parent.glob("*.json")} == {
+        "manifest.json", "dragon_tiger_all.json", "dragon_tiger_org.json", "dragon_tiger_hot_money.json"}
+    for name, kind in BOARD_FILES.items():
+        data = json.loads((file.parent / (name + ".json")).read_bytes())
+        assert data.pop("received_at")
+        assert data == board_data(kind)
+        assert final["files"][name]["counts"] == board_counts(data, kind, DAY)
     fake.empty = True
     assert "limit_up" in archive(fake, tmp_path, DAY, refresh=True)["errors"]
     assert read_pool(tmp_path, DAY, "limit_up", final["files"]["limit_up"])["total"] == 1
     file.write_text("{}")
     assert "limit_up" not in verified(tmp_path, DAY)
+
+
+def test_legacy_boards_split_without_refetch_or_overwrite(tmp_path, monkeypatch):
+    feed = Feed()
+    report = archive(feed, tmp_path, DAY, POOLS)
+    folder = directory(tmp_path, DAY)
+    old = folder / "dragon_tiger.json"
+    bundle = dict(trade_date=DAY.isoformat(), received_at="2026-12-15T17:05:00+08:00",
+                  boards={kind: board_data(kind) for kind in BOARDS})
+    report["files"]["dragon_tiger"] = dict(sha256=atomic_write(old, bundle))
+    atomic_write(folder / "manifest.json", report)
+    monkeypatch.setattr(feed, "board", lambda *_: pytest.fail("unexpected refetch"))
+    result = archive(feed, tmp_path, DAY)
+    assert result["complete"] and not result["errors"]
+    assert "dragon_tiger" in verified(tmp_path, DAY)
+    assert json.loads(old.read_bytes()) == bundle
+    for name in BOARD_FILES:
+        assert json.loads((folder / (name + ".json")).read_bytes())["received_at"] == bundle["received_at"]
+
+
+def test_corrupt_board_only_repairs_its_own_file(tmp_path):
+    class Repair(Feed):
+        def board(self, kind, day):
+            assert kind == "org"
+            return super().board(kind, day)
+
+        def pool(self, kind, day):
+            pytest.fail("unexpected pool request")
+
+    first = archive(Feed(), tmp_path, DAY)
+    path = directory(tmp_path, DAY) / "dragon_tiger_org.json"
+    path.write_text("{}")
+    intact = verified(tmp_path, DAY)
+    assert set(intact) == set(first["files"]) - {"dragon_tiger_org"}
+    result = archive(Repair(), tmp_path, DAY)
+    assert result["complete"] and not result["errors"]
+    assert result["files"] == verified(tmp_path, DAY)
+    assert all(result["files"][name] == meta for name, meta in intact.items())
 
 
 def test_clock_and_restart(monkeypatch, tmp_path):
@@ -216,7 +304,8 @@ def test_clock_and_restart(monkeypatch, tmp_path):
     assert at(9, 30, day=DAY + timedelta(days=1)) == live
 
 
-def test_delayed_leaderboard_only_retries_missing_files(tmp_path, monkeypatch):
+@pytest.mark.parametrize("delayed", BOARDS)
+def test_delayed_leaderboard_only_retries_missing_files(tmp_path, monkeypatch, delayed):
     calls = []
 
     class Delayed(Feed):
@@ -224,11 +313,11 @@ def test_delayed_leaderboard_only_retries_missing_files(tmp_path, monkeypatch):
             calls.append(kind)
             return super().pool(kind, day)
 
-        def leaderboard(self, day):
-            calls.append("dragon_tiger")
-            if calls.count("dragon_tiger") == 1:
+        def board(self, kind, day):
+            calls.append(kind)
+            if kind == delayed and calls.count(kind) == 1:
                 raise DataError("未发布")
-            return super().leaderboard(day)
+            return super().board(kind, day)
 
     class Cache:
         def save_pool(self, kind, day, data):
@@ -242,15 +331,21 @@ def test_delayed_leaderboard_only_retries_missing_files(tmp_path, monkeypatch):
 
     worker = new_worker()
     worker.tick(datetime.combine(DAY, time(15, 5), SH))
-    assert calls == ["limit_up", "limit_down", "dragon_tiger"]
-    assert set(verified(tmp_path, DAY)) == set(POOLS)
+    assert calls == [*POOLS, *BOARDS]
+    saved = verified(tmp_path, DAY)
+    missing = "dragon_tiger_" + delayed
+    assert set(saved) == set(DATASETS) - {missing}
+    manifest = json.loads((directory(tmp_path, DAY) / "manifest.json").read_bytes())
+    assert not manifest["complete"] and manifest["errors"] == {missing: "未发布"}
     worker.tick(datetime.combine(DAY, time(15, 34, 59), SH))
-    assert len(calls) == 3
+    assert len(calls) == 5
     worker.tick(datetime.combine(DAY, time(15, 35), SH))
-    assert calls[3:] == ["dragon_tiger"]
-    assert set(verified(tmp_path, DAY)) == set(DATASETS)
+    assert calls[5:] == [delayed]
+    final = verified(tmp_path, DAY)
+    assert set(final) == set(DATASETS)
+    assert all(final[name] == meta for name, meta in saved.items())
     new_worker().tick(datetime.combine(DAY, time(16, 2), SH))
-    assert len(calls) == 4
+    assert len(calls) == 6
 
 
 @pytest.fixture

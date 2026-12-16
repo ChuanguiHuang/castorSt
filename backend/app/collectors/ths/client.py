@@ -1,11 +1,14 @@
 """Fuyao stock and ETF requests. No key or request headers in error reports."""
 from datetime import date, datetime, time, timedelta
-from math import isfinite
+from math import fsum, isfinite
 from time import monotonic
 
 import requests
 
 from backend.app.collectors.ths.market import SH
+
+
+BOARDS = ("all", "org", "hot_money")
 
 
 class DataError(ValueError):
@@ -24,6 +27,48 @@ def timestamp(data):
     if not isinstance(value, int) or value <= 0:
         raise DataError("缺少有效时间戳")
     return value
+
+
+def board_counts(data, kind, day):
+    """Validate one board. Upstream records and grouped hot-money rows differ."""
+    if (kind not in BOARDS or not isinstance(data, dict) or data.get("trade_date") != day.isoformat()
+            or data.get("board_type") != kind):
+        raise DataError("龙虎榜日期或类型不匹配")
+    count, stocks = data.get("count"), data.get("stock_count")
+    if type(count) is not int or type(stocks) is not int or not 0 < stocks <= count:
+        raise DataError("龙虎榜尚未发布或统计无效")
+    counts = dict(count=count, stock_count=stocks)
+    if kind == "hot_money":
+        groups = data.get("hot_money_items")
+        if not isinstance(groups, list) or not groups:
+            raise DataError("游资榜缺少分组")
+        counts["groups"] = len(groups)
+        rows = []
+        for group in groups:
+            if (not isinstance(group, dict) or not isinstance(group.get("name"), str)
+                    or not group["name"].strip() or not isinstance(group.get("rows"), list)
+                    or not group["rows"] or not all(isinstance(r, dict) for r in group["rows"])):
+                raise DataError("游资榜明细不完整")
+            amounts = [r.get("hot_money_item_net_value") for r in group["rows"]]
+            buying = group.get("buying")
+            if (not all(type(v) in (int, float) and isfinite(v) for v in [buying, *amounts])
+                    or abs(fsum(amounts) - buying) > 0.01):
+                raise DataError("游资榜分组净买入与明细不符")
+            rows.extend(group["rows"])
+    else:
+        rows = data.get("stock_items")
+        if not isinstance(rows, list) or len(rows) != count:
+            raise DataError("龙虎榜条数与回报不符")
+    codes = set()
+    for row in rows:
+        # Convertible bonds can have a null thscode and a valid ticker.
+        code = (row.get("thscode") or row.get("ticker")) if isinstance(row, dict) else None
+        if not isinstance(code, str) or not code.strip():
+            raise DataError("龙虎榜证券代码缺失")
+        codes.add(code)
+    if kind != "hot_money" and len(codes) != stocks:
+        raise DataError("龙虎榜证券数量与回报不符")
+    return dict(counts, rows=len(rows), stocks=len(codes))
 
 
 class THSClient(requests.Session):
@@ -176,24 +221,12 @@ class THSClient(requests.Session):
         return dict(trade_date=day.isoformat(), source_time=min(stamps), received_at=now.isoformat(),
                     page_times=stamps, total=total, item=rows)
 
+    def board(self, kind, day):
+        data = self.fetch("a-share/special-data/dragon-tiger-list",
+                          board_type=kind, date=day.isoformat())
+        return data, board_counts(data, kind, day)
+
     def leaderboard(self, day):
-        result = {}
-        for kind in ("all", "org", "hot_money"):
-            data = self.fetch("a-share/special-data/dragon-tiger-list",
-                              board_type=kind, date=day.isoformat())
-            if data.get("trade_date") != day.isoformat() or data.get("board_type") != kind:
-                raise DataError("龙虎榜日期或类型不匹配")
-            rows = data.get("hot_money_items" if kind == "hot_money" else "stock_items")
-            if (not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows)
-                    or (kind == "all" and not rows)):
-                raise DataError("龙虎榜尚未发布或格式错误")
-            if kind != "hot_money":
-                if (len(rows) != data.get("count") or
-                        len({r["thscode"] for r in rows}) != data.get("stock_count")):
-                    raise DataError("龙虎榜条数与回报不符")
-            elif (any(not isinstance(r.get("rows"), list) for r in rows) or
-                  sum(len(r["rows"]) for r in rows) != data.get("count")):
-                raise DataError("游资榜明细不完整")
-            # Preserve all range_days values, including 10-day records observed in live responses.
-            result[kind] = data
+        # Keep the combined response for callers that explicitly request all three.
+        result = {kind: self.board(kind, day)[0] for kind in BOARDS}
         return dict(trade_date=day.isoformat(), received_at=datetime.now(SH).isoformat(), boards=result)

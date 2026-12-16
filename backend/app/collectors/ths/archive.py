@@ -9,12 +9,14 @@ from tempfile import NamedTemporaryFile
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from backend.app.collectors.ths.client import DataError
+from backend.app.collectors.ths.client import BOARDS, DataError, board_counts
 from backend.app.collectors.ths.market import SH, encode
 
 
 POOLS = ("limit_up", "limit_down")
-DATASETS = (*POOLS, "dragon_tiger")
+BOARD_FILES = {"dragon_tiger_" + kind: kind for kind in BOARDS}
+DATASETS = (*POOLS, *BOARD_FILES)
+READABLE = (*DATASETS, "dragon_tiger")
 
 
 def directory(root, day):
@@ -68,7 +70,7 @@ def pool_bytes(data, day, kind):
 
 
 def archive_path(root, day, kind, meta):
-    if kind not in DATASETS or meta.get("format", "json") not in ("json", "parquet"):
+    if kind not in READABLE or meta.get("format", "json") not in ("json", "parquet"):
         raise DataError("归档格式无效")
     return directory(root, day) / (kind + "." + meta.get("format", "json"))
 
@@ -106,24 +108,38 @@ def manifest_files(root, day):
 def verified(root, day):
     valid = {}
     for name, meta in manifest_files(root, day).items():
-        if name in DATASETS:
+        if name in READABLE:
             item = archive_path(root, day, name, meta)
             if item.is_file() and hashlib.sha256(item.read_bytes()).hexdigest() == meta["sha256"]:
                 valid[name] = meta
     return valid
 
 
+def _board(client, day, kind, legacy):
+    # Reuse verified historical bundles without changing the original file.
+    if legacy is not None:
+        try:
+            bundle = json.loads(legacy.read_bytes())
+            data = bundle["boards"][kind]
+            counts = board_counts(data, kind, day)
+            return dict(data, received_at=bundle["received_at"]), counts
+        except (KeyError, TypeError, ValueError, OSError):
+            pass
+    data, counts = client.board(kind, day)
+    return dict(data, received_at=datetime.now(SH).isoformat()), counts
+
+
 def archive(client, root, day, targets=DATASETS, *, refresh=False):
     folder = directory(root, day)
     files = verified(root, day)
+    legacy = folder / "dragon_tiger.json" if "dragon_tiger" in files and not refresh else None
     errors = {}
     for name in targets:
         if name in files and not refresh:
             continue
         try:
-            if name == "dragon_tiger":
-                data = client.leaderboard(day)
-                counts = {k: v["count"] for k, v in data["boards"].items()}
+            if name in BOARD_FILES:
+                data, counts = _board(client, day, BOARD_FILES[name], legacy)
             else:
                 data = client.pool(name, day)
                 counts = {"total": data["total"]}

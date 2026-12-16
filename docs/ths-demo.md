@@ -160,8 +160,16 @@ Redis 开启 AOF 每秒同步，写入独立数据卷，
 `limit_up.parquet` 和 `limit_down.parquet`，采用 Zstd 压缩，每只股票一行。
 Parquet 元数据 `pool` 保存交易日、上游时间、采集时间和总数等，`kind` 标记池类型。
 `manifest.json` 记录文件格式、数量、内容哈希、完成状态和错误。未声明格式的旧归档按 JSON 读取。
-龙虎榜仍使用 `dragon_tiger.json`。
-龙虎榜保留上榜区间及游资分组。接口后续可能修订，归档只代表采集时可见的数据。
+龙虎榜按全部榜、机构榜、游资榜分别校验和保存到 `dragon_tiger_all.json`、
+`dragon_tiger_org.json`、`dragon_tiger_hot_money.json`，重试仅请求缺失或损坏的榜单。
+旧版 `dragon_tiger.json` 保留原件。重新处理旧日期时优先从哈希正确的合并文件中拆出合格榜单。
+
+按照[同花顺龙虎榜字段说明](https://fuyao.aicubes.cn/docs/api-reference/dragon-tiger-data/)，
+清单中的 `count`、`stock_count` 保留上游记录数和去重证券数，`rows`、`stocks`
+记录实际明细行数和对应的去重证券数。全部榜和机构榜逐项核对两组数字。
+游资榜另记分组数 `groups`，同一证券可关联多个游资，分组展开后的数量可以与上游统计不同。
+逐组核验名称、明细、证券标识及净买入合计，组内明细金额合计与 `buying` 的差额不得超过一分钱。
+保留原始上榜区间和全部分组。空榜按待发布处理，接口后续可能修订，归档只代表采集时可见的数据。
 
 ## 本地验证和停止
 
@@ -189,6 +197,8 @@ systemctl --user status castor-ths-market.service --no-pager
 ```
 
 服务仅启动行情专用 Redis 和一个采集进程。使用 `--quiet` 避免把盘中价格写入日志。
+`castor_st --status` 仅查询主 Compose 服务。行情采集进程由用户级 systemd 管理，
+可单独用 `systemctl --user is-active castor-ths-market.service` 查询。
 用 `journalctl --user -u castor-ths-market.service -n 30 --no-pager` 检查错误和盘后任务。
 用户需启用 linger 才能在退出登录后持续运行。服务更新后使用
 `systemctl --user restart castor-ths-market.service`。单独停止采集用
