@@ -1,6 +1,6 @@
 import {
   Activity, Bell, Bookmark, Building2, ChartPie, Check, ChevronLeft, ChevronRight, Flame,
-  Globe2, Keyboard, Monitor, Moon, Newspaper, PanelLeftClose, Star, Sun,
+  ChartNoAxesCombined, Globe2, Keyboard, Monitor, Moon, Newspaper, PanelLeftClose, Star, Sun,
 } from 'lucide-react'
 import { Button, Menu } from '../../components/ui/controls'
 import { useWatchlist } from '../market/api'
@@ -85,11 +85,12 @@ type Props = {
   setTheme: (v: Theme) => void
   change: (patch: Partial<Filters>) => void
   close: () => void
-  market: boolean
-  showMarket: () => void
+  view: 'news' | 'watchlist' | 'limit-pools'
+  showMarket: (next: 'watchlist' | 'limit-pools') => void
 }
 
-export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, change, close, market, showMarket }: Props) {
+export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, change, close, view, showMarket }: Props) {
+  const market = view !== 'news'
   const watchlist = useWatchlist()
   function channel(value: Channel) {
     change({ channel: value, saved: false })
@@ -102,8 +103,11 @@ export function Sidebar({ filters, months, counts, savedCount, theme, setTheme, 
     <div className="side-scroll">
       <nav aria-label="行情与财联社频道">
         <h2>市场行情</h2>
-        <button className="nav-row" aria-pressed={market} onClick={showMarket}>
-          <Star size={17} fill={market ? 'currentColor' : 'none'}/>我的自选<span>{!watchlist.isError && watchlist.data?.stocks.length}</span>
+        <button className="nav-row" aria-pressed={view === 'watchlist'} onClick={() => showMarket('watchlist')}>
+          <Star size={17} fill={view === 'watchlist' ? 'currentColor' : 'none'}/>我的自选<span>{!watchlist.isError && watchlist.data?.stocks.length}</span>
+        </button>
+        <button className="nav-row" aria-pressed={view === 'limit-pools'} onClick={() => showMarket('limit-pools')}>
+          <ChartNoAxesCombined size={17}/>涨跌停池
         </button>
         <div className="side-rule"/>
         <h2>财联社频道</h2>

@@ -1,0 +1,144 @@
+.pools { container-type: inline-size; --side: var(--gain); --amber: #ad6a12; }
+.pools[data-side=down] { --side: var(--loss); }
+:root[data-theme=dark] .pools { --amber: #f4bc68; }
+.pool-header, .pool-bar, .pool-filters, .pool-source { flex-shrink: 0; }
+.pool-header { gap: 16px; }
+.pool-date, .pool-date label, .pool-bar, .pool-tabs, .pool-tabs button, .pool-filters,
+.pool-check, .pool-mine, .pool-name, .pool-table thead button { display: flex; align-items: center; }
+.pool-date { margin-left: auto; gap: 3px; font-size: 13px; }
+.pool-date label { position: relative; border: 1px solid var(--rule); border-radius: 8px; }
+.pool-date select { cursor: pointer; appearance: none; padding: 6px 31px 6px 35px; font-weight: 550; }
+.pool-date option { background: var(--paper); }
+.pool-date label svg { pointer-events: none; position: absolute; color: var(--slate); }
+.pool-date label svg:first-child { left: 11px; }
+.pool-date label svg:last-child { right: 10px; }
+.pool-return { color: var(--accent-text); margin-right: 6px; }
+.pool-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; padding: 22px var(--pad) 10px; }
+.pool-stat {
+  --tone: var(--slate);
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px;
+  padding: 15px 19px; border: 1px solid var(--rule); border-radius: 12px;
+}
+.stat-up { --tone: var(--gain); }
+.stat-down { --tone: var(--loss); }
+.stat-highest { --tone: var(--amber); }
+.pool-stat span { color: var(--slate); font-size: 13px; font-weight: 500; }
+.pool-stat b { grid-column: 1; font-size: 29px; letter-spacing: -.04em; line-height: 1.13; font-weight: 630; }
+.stat-up b, .stat-down b { color: var(--tone); }
+.pool-stat svg {
+  grid-column: 2; grid-row: 1/3; color: var(--tone); background: color-mix(in srgb, var(--tone) 8%, transparent);
+  padding: 9px; width: 40px; height: 40px; border-radius: 12px;
+}
+.pool-bar { padding: 0 var(--pad); gap: 14px; border-bottom: 1px solid var(--rule); min-height: 60px; }
+.pool-tabs { margin-right: auto; gap: 26px; align-self: stretch; }
+.pool-tabs button { position: relative; height: 100%; gap: 8px; color: var(--slate); font-weight: 550; font-size: 15px; }
+.pool-tabs b { padding: 2px 7px; border-radius: 6px; background: var(--wash); font-size: 12px; font-weight: 600; }
+.pool-alert { color: var(--amber); font-weight: 750; }
+.pool-tabs button[aria-pressed=true] { color: var(--side); font-weight: 650; }
+.pool-tabs [aria-pressed=true] b { background: color-mix(in srgb, var(--side) 9%, transparent); }
+.pool-tabs [aria-pressed=true]::after { position: absolute; content: ''; bottom: -1px; width: 100%; height: 3px; border-radius: 3px 3px 0 0; background: var(--side); }
+.pool-bar .market-search { width: 242px; }
+.pool-mine {
+  color: var(--slate); font-size: 13px; border: 1px solid var(--rule); height: 34px; padding: 0 12px;
+  border-radius: 8px; white-space: nowrap; gap: 6px;
+}
+.pool-mine[aria-pressed=true] { border-color: transparent; background: var(--accent-soft); color: var(--accent-text); }
+.pool-filters { padding: 13px var(--pad); gap: 18px; font-size: 13px; color: var(--slate); }
+.pool-filters .segmented button { width: 52px; }
+.pool-check { gap: 6px; }
+.pool-check i { display: grid; place-items: center; border-radius: 4px; width: 14px; height: 14px; border: 1px solid color-mix(in srgb, var(--slate) 54%, transparent); }
+.pool-check[aria-pressed=true] i { border-color: var(--brand); background: var(--brand); color: white; }
+.pool-count { margin-left: auto; color: var(--faint); font-size: 12px; }
+.pool-delta { color: var(--side); font-size: 12px; }
+.pool-scroll { min-height: 0; overflow: auto; flex: 1; }
+.pool-table { border-collapse: separate; border-spacing: 0; width: 100%; text-align: right; white-space: nowrap; font-size: 14px; }
+.pool-table :is(th, td) { padding-inline: 12px; border-bottom: 1px solid var(--rule); }
+.pool-table thead th {
+  position: sticky; top: 0; z-index: 1; height: 40px; font-size: 12px; color: var(--faint);
+  font-weight: 500; background: color-mix(in srgb, var(--slate) 5%, var(--paper));
+}
+.pool-table thead button { flex-direction: row-reverse; gap: 4px; margin-left: auto; height: 40px; }
+.pool-table thead :is([data-field=name], [data-field=limit_up_reason]) button { flex-direction: row; margin-left: 0; }
+.pool-table thead svg { opacity: .38; }
+.pool-table thead :is([aria-sort=ascending], [aria-sort=descending]), .pool-table thead button:hover { color: var(--accent-text); }
+.pool-table thead :not([aria-sort=none]) > button svg { opacity: 1; }
+.pool-line th, .pool-line td { height: 60px; }
+.pool-line:hover { background: var(--sidebar); }
+.pool-line[data-entered=true] { background: color-mix(in srgb, var(--side) 5%, transparent); }
+.pool-line :is([data-field=last_price], [data-field=price_change_ratio_pct]) { font-weight: 580; color: var(--side); }
+.pool-table .pool-star { padding-inline: calc(var(--pad) - 7px) 0; width: 1%; }
+.pool-star button { display: grid; place-items: center; width: 28px; height: 32px; color: color-mix(in srgb, var(--faint) 65%, transparent); }
+.pool-star button:enabled:hover, .pool-star button[aria-pressed=true] { color: var(--amber); }
+.pool-name { gap: 6px; text-align: left; font-weight: 400; line-height: 1.5; }
+.pool-name b, .pool-name small { display: block; }
+.pool-name b { font-weight: 600; font-size: 14px; }
+.pool-name i { margin-left: 5px; font-size: 11px; font-style: normal; color: var(--side); }
+.pool-name small, .pool-name svg { color: var(--faint); font-size: 12px; }
+.pool-name svg { opacity: 0; }
+.pool-line:hover .pool-name svg, .pool-name[aria-expanded=true] svg { opacity: 1; }
+.pool-name[aria-expanded=true] svg { transform: rotate(180deg); }
+.pool-table tr > :last-child { padding-right: var(--pad); }
+.pool-table tr > [data-field=limit_up_reason] { width: 26%; text-align: left; padding-left: 24px; }
+.pool-reason { display: block; text-align: left; max-width: 26cqw; text-overflow: ellipsis; overflow: hidden; color: var(--body); font-size: 13px; }
+.pool-reason:hover { color: var(--accent-text); }
+.pool-board { display: inline-block; border-radius: 5px; padding: 2px 7px; background: var(--wash); font-size: 12px; color: var(--slate); }
+.pool-board[data-multi=true] { color: var(--gain); font-weight: 550; background: color-mix(in srgb, var(--gain) 9%, transparent); }
+.pool-null { color: var(--faint); }
+.pool-details td { background: var(--sidebar); text-align: left; padding: 16px var(--pad); white-space: normal; }
+.pool-details dl { display: flex; gap: 16px 36px; flex-wrap: wrap; font-size: 13px; }
+.pool-details dt { color: var(--faint); font-size: 12px; margin-bottom: 5px; }
+.pool-details [data-field=limit_up_reason] { flex: 1 0 230px; overflow-wrap: anywhere; }
+.pool-source { gap: 10px; border-top: 1px solid var(--rule); padding-block: 11px; }
+.pool-source span:nth-child(2) { margin-left: auto; }
+.pool-empty { margin: auto; padding: 40px 14px; font-size: 14px; color: var(--faint); }
+@container (max-width: 1150px) {
+  .pool-table :is(th, td) { padding-inline: 8px; }
+  .pool-table tr > [data-field=limit_up_reason] { padding-left: 12px; }
+  .pool-reason { max-width: 19cqw; }
+}
+@container (max-width: 990px) {
+  .pool-table tr > [data-field=max_seal_money], .pool-table tr > [data-field=open_times] { display: none; }
+  .pool-name svg { opacity: .7; }
+  .pool-stat { padding: 13px 14px; }
+  .pool-stat svg { width: 34px; height: 34px; padding: 7px; }
+}
+@container (max-width: 760px) {
+  .pool-header { gap: 6px; flex-wrap: wrap; padding-block: 9px; }
+  .pool-header .market-session { width: 100%; order: 3; margin-left: 0; }
+  .pool-header .market-session time { display: inline; }
+  .pool-date { gap: 0; }
+  .pool-date select { font-size: 12px; padding: 5px 23px 5px 9px; }
+  .pool-date label svg:first-child { display: none; }
+  .pool-date label svg:last-child { right: 6px; }
+  .pool-return { display: none; }
+  .pool-summary { gap: 7px; padding-block: 14px 5px; }
+  .pool-stat { padding: 10px; gap: 5px; }
+  .pool-stat svg { display: none; }
+  .pool-stat span { font-size: 12px; }
+  .pool-stat b { font-size: 23px; }
+  .pool-bar { flex-wrap: wrap; gap: 10px; padding-block: 7px 12px; }
+  .pool-tabs { flex-basis: 100%; height: 41px; }
+  .pool-bar .market-search { width: auto; flex: 1; min-width: 0; }
+  .pool-filters { flex-wrap: wrap; gap: 10px; padding-block: 10px; font-size: 12px; }
+  .pool-filters .segmented button { width: 40px; }
+  .pool-table tr > :is([data-field=seal_money], [data-field=limit_up_reason], [data-field=turnover_ratio_pct]) { display: none; }
+  .pool-table :is(th, td) { padding-inline: 5px; font-size: 13px; }
+  .pool-table thead button { font-size: 11px; gap: 2px; }
+  .pool-line th, .pool-line td { height: 57px; }
+  .pool-name { gap: 2px; }
+  .pool-name b { font-size: 13px; }
+  .pool-name small { font-size: 11px; }
+  .pool-source { flex-wrap: wrap; font-size: 11px; padding-block: 8px; gap: 4px; }
+}
+@container (max-width: 525px) {
+  .pools .pool-table tr > :is([data-field=continue_day_cnt], [data-field=first_limit_time]) { display: none; }
+  .pool-table .pool-star { padding-left: 4px; }
+  .pool-table [data-field=limit_up_time], .pool-table [data-field=last_limit_time] { padding-right: var(--pad); }
+  .pool-stat { padding: 9px 5px; text-align: center; display: block; }
+  .pool-stat b { margin-top: 3px; display: block; }
+  .pool-header h1 { font-size: 16px; }
+  .pool-date button { width: 25px; }
+  .pool-count { display: none; }
+  .pool-source span:first-child { display: none; }
+  .pool-source span:nth-child(2) { margin-left: 0; }
+}

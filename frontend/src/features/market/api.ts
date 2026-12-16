@@ -41,7 +41,7 @@ export function needsLogin(error: unknown) {
   return error instanceof MarketError && error.status === 401
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch('/api/market/' + path, {
     ...options, cache: 'no-store', mode: 'same-origin', redirect: 'error',
     headers: { 'X-CastorSt': 'watchlist', ...options.headers },

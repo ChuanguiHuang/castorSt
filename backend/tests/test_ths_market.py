@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from backend.app.collectors.ths.archive import DATASETS, POOLS, archive, directory, verified
+from backend.app.collectors.ths.archive import DATASETS, POOLS, archive, directory, read_pool, verified
 from backend.app.collectors.ths.client import DataError, THSClient
 from backend.app.collectors.ths.market import Market, SH, codes_from, connect, expiry, settings, watchlist_config
 from backend.app.collectors.ths.scheduler import Scheduler
@@ -170,11 +170,12 @@ def test_archive_retry_integrity_and_idempotence(tmp_path):
     assert final["complete"] and verified(tmp_path, DAY) == final["files"]
     assert first["files"]["limit_up"] == final["files"]["limit_up"]
     assert archive(fake, tmp_path, DAY) == final
-    file = directory(tmp_path, DAY) / "limit_up.json"
-    assert len(list(file.parent.glob("*.json"))) == 4
+    file = directory(tmp_path, DAY) / "limit_up.parquet"
+    assert len(list(file.parent.glob("*.parquet"))) == 2
+    assert {p.name for p in file.parent.glob("*.json")} == {"manifest.json", "dragon_tiger.json"}
     fake.empty = True
     assert "limit_up" in archive(fake, tmp_path, DAY, refresh=True)["errors"]
-    assert json.loads(file.read_bytes())["total"] == 1
+    assert read_pool(tmp_path, DAY, "limit_up", final["files"]["limit_up"])["total"] == 1
     file.write_text("{}")
     assert "limit_up" not in verified(tmp_path, DAY)
 
@@ -231,7 +232,7 @@ def test_delayed_leaderboard_only_retries_missing_files(tmp_path, monkeypatch):
 
     class Cache:
         def save_pool(self, kind, day, data):
-            assert data == json.loads((directory(tmp_path, day) / f"{kind}.json").read_bytes())
+            assert data == read_pool(tmp_path, day, kind, verified(tmp_path, day)[kind])
             return True
 
     def new_worker():

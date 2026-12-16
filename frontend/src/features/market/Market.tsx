@@ -31,7 +31,7 @@ function Breadth({ rows }: Pick<Quotes, 'rows'>) {
 
 type Props = { narrow: boolean, showSide: boolean, openMenu: () => void }
 
-function MarketLogin({ onLogin }: { onLogin: () => Promise<void> }) {
+export function MarketLogin({ onLogin, pools = false }: { onLogin: () => Promise<void>, pools?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return <form className="market-login" onSubmit={async event => {
@@ -51,8 +51,8 @@ function MarketLogin({ onLogin }: { onLogin: () => Promise<void> }) {
     } finally { setBusy(false) }
   }}>
     <LockKeyhole size={25} className="text-primary"/>
-    <h2>登录我的自选</h2>
-    <p>输入访问码，查看并管理自选股票和 ETF。</p>
+    <h2>{pools ? '登录查看涨跌停池' : '登录我的自选'}</h2>
+    <p>{pools ? '使用自选访问码，查看盘中和历史涨跌停池。' : '输入访问码，查看并管理自选股票和 ETF。'}</p>
     <label className="market-search">
       <input type="password" name="code" aria-label="自选访问码" placeholder="自选访问码"
         autoComplete="current-password" required disabled={busy}/>

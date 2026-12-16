@@ -1,10 +1,12 @@
 """Single-user endpoints. Never proxy arbitrary upstream requests."""
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.api.market_access import require_session
 from backend.app.collectors.ths.client import DataError
-from backend.app.services import market_reader, watchlist
+from backend.app.services import market_reader, pool_reader, watchlist
 
 
 router = APIRouter(prefix="/api/market", dependencies=[Depends(require_session)])
@@ -34,6 +36,16 @@ def run(operation, *args):
 @router.get("/quotes")
 def quotes(public: bool = Depends(require_session)):
     return {**run(market_reader.quotes), "public": public}
+
+
+@router.get("/limit-pools/dates")
+def pool_dates():
+    return run(pool_reader.dates)
+
+
+@router.get("/limit-pools")
+def limit_pools(day: date | None = Query(None, alias="date"), public: bool = Depends(require_session)):
+    return {**run(pool_reader.pools, day), "public": public}
 
 
 @router.get("/watchlist")

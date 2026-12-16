@@ -7,6 +7,7 @@ services:
     networks: [default, market]
     volumes:
       - ${CASTOR_DATA_ROOT:-./data}/config:/opt/castor/data/config
+      - ${CASTOR_DATA_ROOT:-./data}/market/ths:/opt/castor/data/market/ths:ro
     secrets:
       - ths_reader
       - ths_search

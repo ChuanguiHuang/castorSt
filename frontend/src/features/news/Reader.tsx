@@ -12,12 +12,20 @@ import { NewsList } from './NewsList'
 import { ArticleView } from './ArticleView'
 import { todayInShanghai, useLiveNews } from './live'
 import { Market } from '../market/Market'
+import { LimitPools } from '../market/LimitPools'
 
 const initial: Filters = { channel: 'all', ...todayInShanghai(), q: '', order: 'newest', saved: false, subjects: [] }
+const titles = { news: '财联社电报', watchlist: '我的自选', 'limit-pools': '涨跌停池' }
+type View = keyof typeof titles
+
+function route(): View {
+  return location.hash === '#/limit-pools' ? 'limit-pools' : location.hash === '#/watchlist' ? 'watchlist' : 'news'
+}
 
 export function Reader() {
-  const [lastView, rememberView] = usePreference<'news' | 'watchlist'>('view', 'news')
-  const [market, setMarket] = useState(() => location.hash ? location.hash === '#/watchlist' : lastView === 'watchlist')
+  const [lastView, rememberView] = usePreference<View>('view', 'news')
+  const [view, setView] = useState(() => location.hash ? route() : lastView)
+  const market = view !== 'news'
   const [theme, setTheme] = usePreference<Theme>('theme', 'light')
   const archiveSaved = usePreference<string[]>('saved.202601', [])
   const liveSaved = usePreference<string[]>('saved.live', [])
@@ -70,7 +78,7 @@ export function Reader() {
 
   useEffect(() => {
     function navigate() {
-      setMarket(location.hash === '#/watchlist')
+      setView(route())
       setDrawer(false)
     }
     window.addEventListener('hashchange', navigate)
@@ -78,9 +86,9 @@ export function Reader() {
   }, [])
 
   useEffect(() => {
-    rememberView(market ? 'watchlist' : 'news')
-    document.title = market ? 'CastorSt · 我的自选' : 'CastorSt · 财联社电报'
-  }, [market, rememberView])
+    rememberView(view)
+    document.title = 'CastorSt · ' + titles[view]
+  }, [view, rememberView])
 
   function goTo(next: number, item = 0) {
     hold(undefined)
@@ -185,9 +193,10 @@ export function Reader() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  const marketProps = { showSide, narrow, openMenu: () => narrow ? setDrawer(true) : collapse(false) }
   const side = <Sidebar filters={filters} months={months} counts={page?.counts ?? {}} savedCount={saved.length}
-    theme={theme} setTheme={setTheme} market={market}
-    showMarket={() => { location.hash = '/watchlist'; setDrawer(false) }}
+    theme={theme} setTheme={setTheme} view={view}
+    showMarket={next => { location.hash = '/' + next; setDrawer(false) }}
     change={patch => {
       if (market) location.hash = '/news'
       change(patch)
@@ -244,7 +253,8 @@ export function Reader() {
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>}
-    {market ? <Market showSide={showSide} narrow={narrow} openMenu={() => narrow ? setDrawer(true) : collapse(false)}/> :
+    {view === 'limit-pools' ? <LimitPools {...marketProps}/> :
+      market ? <Market {...marketProps}/> :
       calendar.error && !calendar.data ? <Notice error={calendar.error} retry={calendar.refetch}/> :
       mobile ? <><div hidden={reading} className="size-full">{list}</div>{reading && detail}</> :
       <PanelGroup direction="horizontal" autoSaveId="castorst.reader.layout">

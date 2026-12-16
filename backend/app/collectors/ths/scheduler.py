@@ -1,9 +1,8 @@
 """Single-writer, Asia/Shanghai day schedule for the local terminal demo."""
-import json
 import math
 from datetime import time
 
-from backend.app.collectors.ths.archive import POOLS, archive, directory
+from backend.app.collectors.ths.archive import POOLS, archive, read_pool
 from backend.app.collectors.ths.client import DataError
 from backend.app.collectors.ths.market import watchlist_config
 
@@ -70,8 +69,8 @@ class Scheduler:
         for kind in POOLS:
             if kind not in self.closed and kind in self.archive_files:
                 # Publish the exact validated closing pool, without a second upstream request.
-                path = directory(self.root, day) / (kind + ".json")
-                updates[kind] = self.market.save_pool(kind, day, json.loads(path.read_bytes()))
+                data = read_pool(self.root, day, kind, self.archive_files[kind])
+                updates[kind] = self.market.save_pool(kind, day, data)
         self.closed.update(kind for kind, ok in updates.items() if ok)
         self.archive_slot = slot
         return updates

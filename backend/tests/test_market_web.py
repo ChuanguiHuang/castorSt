@@ -113,7 +113,8 @@ def test_public_watchlist_login_edit_logout(web, access, monkeypatch):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url=PUBLIC, headers=access) as client:
             original = watchlist.watchlist()
-            for url in (URL, "/api/market/quotes", "/api/market/search?q=000858"):
+            for url in (URL, "/api/market/quotes", "/api/market/search?q=000858",
+                        "/api/market/limit-pools", "/api/market/limit-pools/dates"):
                 assert (await client.get(url)).status_code == 401
             assert (await client.put(URL, json={**original, "stocks": []})).status_code == 401
             assert watchlist.watchlist() == original

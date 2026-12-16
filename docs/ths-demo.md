@@ -42,6 +42,20 @@ Web 后端通过只读账号访问 Redis，通过独立挂载写入自选配置�
 默认仅允许本机同源页面访问。盘中页面每 2 秒读取当日快照，其他时段每 15 秒检查状态。
 打开页面不会启动采集器或直接请求上游报价。前端筛选只匹配当前自选。
 
+## 在本机 Web 查看涨跌停池
+
+从只有自选的版本升级时，先更新 Redis 只读账号的授权，再重建 Web，挂载只读归档目录。
+
+```bash
+docker --context orbstack compose -f compose.market.yaml up -d --wait redis
+sh scripts/compose.sh up -d --no-deps --build frontend backend
+```
+
+打开 [涨跌停池](http://127.0.0.1:5173/#/limit-pools)，可切换两池、选择归档日、
+搜索或点击星标编辑同一份自选。访问权限与“我的自选”一致。盘中页面每 10 秒读取本机快照，
+采集器默认每 60 秒更新两池。新进和移出按页面看到的相邻快照计算，无法反映两轮之间的所有变化。
+盘中只保留最新结果。收盘后两池独立切换到已校验归档，无需等待龙虎榜发布。
+
 ## 通过 HTTPS 访问自选
 
 仅在使用 HTTPS 反向代理时启用。保留前后端端口的回环绑定，外层 Nginx
@@ -124,14 +138,17 @@ Redis 开启 AOF 每秒同步，写入独立数据卷，
 机构榜、游资榜）。两池归档成功后将同一份数据写回 Redis。龙虎榜未发布、日期不匹配
 或采集失败的项目在 15:35、16:05 等半小时节点补查，当天最多补到 23:35。
 已通过校验的归档不会重复拉取。进程当天在 15:05 后启动会立即检查并补齐缺项。
-数据存放在 `data/market/ths/YYYY/MM/DD/` 的 `limit_up.json`、`limit_down.json`、
-`dragon_tiger.json` 及 `manifest.json`。查看清单中的 `complete`、`errors` 和内容哈希。
+数据存放在 `data/market/ths/YYYY/MM/DD/`。涨跌停池各保留一份收盘文件
+`limit_up.parquet` 和 `limit_down.parquet`，采用 Zstd 压缩，每只股票一行。
+Parquet 元数据 `pool` 保存交易日、上游时间、采集时间和总数等，`kind` 标记池类型。
+`manifest.json` 记录文件格式、数量、内容哈希、完成状态和错误。未声明格式的旧归档按 JSON 读取。
+龙虎榜仍使用 `dragon_tiger.json`。
 龙虎榜保留上榜区间及游资分组。接口后续可能修订，归档只代表采集时可见的数据。
 
 ## 本地验证和停止
 
 ```bash
-CASTOR_THS_TEST_REDIS=1 .venv/bin/python -E -s -B -m pytest -q -p no:cacheprovider backend/tests/test_ths_market.py
+CASTOR_THS_TEST_REDIS=1 .venv/bin/python -E -s -B -m pytest -q -p no:cacheprovider backend/tests/test_ths_market.py backend/tests/test_limit_pools.py backend/tests/test_market_web.py
 docker --context orbstack compose -f compose.market.yaml ps
 docker --context orbstack compose -f compose.market.yaml stop redis
 ```
