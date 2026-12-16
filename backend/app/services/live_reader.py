@@ -102,11 +102,19 @@ def live_archive(month, day=None):
     end = (start + timedelta(days=32)).replace(day=1)
     files = month_files(month)
     closed = [datetime.strptime(path.stem, "%Y%m%d").date() for path in files]
+    # Skip only the archived prefix. Gaps later in the month can still have live rows.
+    while start in closed:
+        start += timedelta(days=1)
     bounds = start, end, tuple(closed)
     try:
         with connect("castor_reader") as db:
-            revision = db.execute("SELECT max(a.updated_at) FROM news.articles a WHERE " + WHERE_OPEN,
-                                  (start, end, closed)).fetchone()[0]
+            # Bound the scan by publication time before MAX. Otherwise an empty window
+            # can walk the entire updated_at index while history is being backfilled.
+            revision = db.execute(
+                "WITH open_rows AS MATERIALIZED (SELECT a.updated_at FROM news.articles a WHERE "
+                + WHERE_OPEN + ") SELECT max(updated_at) FROM open_rows",
+                (start, end, closed),
+            ).fetchone()[0]
     except (OSError, psycopg.OperationalError):
         if not files or (day and day not in {d.day for d in closed}) or (not day and start <= today() < end):
             raise
