@@ -57,8 +57,9 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   return data
 }
 
-export const login = (code: string) =>
-  request('session', { method: 'POST', headers: { Authorization: 'Bearer ' + code } })
+export const login = (password: string) =>
+  request('session', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }) })
 export const logout = () => request('session', { method: 'DELETE' })
 export const getQuotes = (signal: AbortSignal) => request<Quotes>('quotes', { signal })
 export function useIntraday(day: string, version: string, rows: Quote[]) {

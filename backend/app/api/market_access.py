@@ -1,18 +1,15 @@
 """Access for the local reader and the optional single-user HTTPS site."""
-from hashlib import sha256
 import os
-import re
-import secrets
-from time import monotonic
+import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+
+from backend.app.services import market_auth
 
 
 session_router = APIRouter(prefix="/api/market")
 COOKIE = "__Host-castor-market"
-LIFETIME = 12 * 3600
-# One Uvicorn worker. Restarting it revokes all browser sessions.
-_sessions: dict[str, float] = {}
 
 
 def reject(status, message):
@@ -43,8 +40,17 @@ def public_request(request: Request, response: Response) -> bool:
     return not local
 
 
-async def require_session(request: Request, public: bool = Depends(public_request)) -> bool:
-    if public and _sessions.get(request.cookies.get(COOKIE, ""), 0) <= monotonic():
+def auth(operation, *args):
+    try:
+        return operation(*args)
+    except UnicodeEncodeError:
+        reject(400, "登录信息编码无效")
+    except (sqlite3.Error, OSError):
+        reject(503, "登录服务暂不可用，请检查行情密码配置")
+
+
+def require_session(request: Request, public: bool = Depends(public_request)) -> bool:
+    if public and not auth(market_auth.valid, request.cookies.get(COOKIE, "")):
         reject(401, "请登录后查看自选行情")
     return public
 
@@ -53,28 +59,27 @@ async def require_session(request: Request, public: bool = Depends(public_reques
 async def login(request: Request, response: Response, public: bool = Depends(public_request)):
     if not public:
         reject(403, "本机无需登录")
-    digest = os.getenv("CASTOR_MARKET_ACCESS_SHA256", "")
-    if not re.fullmatch(r"[0-9a-f]{64}", digest):
-        reject(503, "服务器尚未配置自选访问码")
-    match = re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})", request.headers.get("authorization", ""))
-    if not match or not secrets.compare_digest(sha256(match[1].encode()).hexdigest(), digest):
-        reject(401, "访问码不正确")
-    now = monotonic()
-    for token in list(_sessions):
-        if _sessions[token] <= now:
-            del _sessions[token]
-    _sessions.pop(request.cookies.get(COOKIE, ""), None)
-    if len(_sessions) >= 16:
-        del _sessions[next(iter(_sessions))]
-    token = secrets.token_urlsafe(32)
-    _sessions[token] = now + LIFETIME
-    response.set_cookie(COOKIE, token, max_age=LIFETIME, secure=True, httponly=True, samesite="strict")
+    # Reject malformed submissions without reflecting credentials in validation errors.
+    try:
+        data = await request.json()
+    except ValueError:
+        reject(400, "请输入登录密码")
+    password = data.get("password") if isinstance(data, dict) else None
+    if not isinstance(password, str) or not 1 <= len(password) <= 256:
+        reject(400, "请输入有效的登录密码")
+    token, retry = await run_in_threadpool(auth, market_auth.login, password, request.cookies.get(COOKIE, ""))
+    if retry:
+        raise HTTPException(429, f"密码错误次数过多，请在 {retry} 秒后重试",
+                            headers={"Retry-After": str(retry), "Cache-Control": "no-store"})
+    if not token:
+        reject(401, "密码不正确")
+    response.set_cookie(COOKIE, token, max_age=market_auth.LIFETIME, secure=True, httponly=True, samesite="strict")
     return {"authenticated": True}
 
 
 @session_router.delete("/session")
-async def logout(request: Request, response: Response, public: bool = Depends(public_request)):
+def logout(request: Request, response: Response, public: bool = Depends(public_request)):
     if public:
-        _sessions.pop(request.cookies.get(COOKIE, ""), None)
+        auth(market_auth.logout, request.cookies.get(COOKIE, ""))
         response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
     return {"authenticated": False}

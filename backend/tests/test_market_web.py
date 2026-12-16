@@ -2,7 +2,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from hashlib import sha256
 import json
 import secrets
 from threading import Barrier
@@ -14,7 +13,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from backend.app.api import market_access
 from backend.app.api.reader import app
 from backend.app.collectors.ths.market import Market, SH, codes_from
-from backend.app.services import market_reader, watchlist
+from backend.app.services import market_auth, market_reader, watchlist
 
 
 BASE = "http://127.0.0.1:5173"
@@ -139,21 +138,23 @@ SESSION = "/api/market/session"
 
 
 @pytest.fixture
-def access(web, monkeypatch):
-    code = secrets.token_urlsafe(32)
+def access(web, monkeypatch, tmp_path):
+    password = "测试@" + secrets.token_urlsafe(8)
     monkeypatch.setenv("CASTOR_MARKET_ORIGINS", f"https://other.example.test, {PUBLIC}")
-    monkeypatch.setenv("CASTOR_MARKET_ACCESS_SHA256", sha256(code.encode()).hexdigest())
-    monkeypatch.setattr(market_access, "_sessions", {})
-    return {"X-Forwarded-Proto": "https", "Origin": PUBLIC, "X-CastorSt": "watchlist",
-            "Sec-Fetch-Site": "same-origin", "Authorization": f"Bearer {code}"}
+    monkeypatch.setattr(market_auth, "path", lambda: tmp_path / "private" / "access.sqlite3")
+    market_auth.set_password(password)
+    headers = {"X-Forwarded-Proto": "https", "Origin": PUBLIC, "X-CastorSt": "watchlist",
+               "Sec-Fetch-Site": "same-origin"}
+    return headers, {"password": password}
 
 
 def test_public_watchlist_login_edit_logout(web, access, monkeypatch):
+    headers, credentials = access
     monkeypatch.setattr(market_reader, "quotes", lambda: {"rows": [], "state": "ok"})
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                     base_url=PUBLIC, headers=access) as client:
+                                     base_url=PUBLIC, headers=headers) as client:
             original = watchlist.watchlist()
             for url in (URL, "/api/market/quotes", "/api/market/search?q=000858",
                         "/api/market/daily-bars?thscode=" + A, "/api/market/intraday",
@@ -162,21 +163,23 @@ def test_public_watchlist_login_edit_logout(web, access, monkeypatch):
                 assert (await client.get(url)).status_code == 401
             assert (await client.put(URL, json={**original, "stocks": []})).status_code == 401
             assert watchlist.watchlist() == original
-            bad = await client.post(SESSION, headers={"Authorization": "Bearer " + secrets.token_urlsafe(32)})
+            bad = await client.post(SESSION, json={"password": secrets.token_urlsafe(12)})
             assert bad.status_code == 401 and not client.cookies
-            result = await client.post(SESSION)
+            result = await client.post(SESSION, json=credentials)
             assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
             assert all(s in result.headers["set-cookie"] for s in
-                       ("__Host-", "HttpOnly", "Secure", "SameSite=strict", "Path=/", "Max-Age=43200"))
-            del client.headers["Authorization"]
+                       ("__Host-", "HttpOnly", "Secure", "SameSite=strict", "Path=/", "Max-Age=2592000"))
             cookie = client.cookies[market_access.COOKIE]
+            stored = market_auth.path().read_bytes()
+            assert cookie.encode() not in stored and credentials["password"].encode() not in stored
+            assert market_auth.path().stat().st_mode & 0o777 == 0o600
             assert (await client.get("/api/market/quotes")).json()["public"] is True
             assert (await client.get(URL)).json() == original
             assert (await client.get("/api/market/search?q=000858")).json()[0]["thscode"] == C
             edit = {**original, "stocks": [C, A]}
-            for headers in ({"Origin": "https://other.example.test"}, {"Origin": ""},
-                            {"Sec-Fetch-Site": "cross-site"}, {"X-CastorSt": ""}):
-                assert (await client.put(URL, json=edit, headers=headers)).status_code == 403
+            for extra in ({"Origin": "https://other.example.test"}, {"Origin": ""},
+                          {"Sec-Fetch-Site": "cross-site"}, {"X-CastorSt": ""}):
+                assert (await client.put(URL, json=edit, headers=extra)).status_code == 403
             assert watchlist.watchlist() == original
             assert (await client.put(URL, json=edit)).json()["stocks"] == [C, A]
             assert (await client.put(URL, json=edit)).status_code == 409
@@ -189,21 +192,28 @@ def test_public_watchlist_login_edit_logout(web, access, monkeypatch):
 
 
 def test_proxy_origin_and_session_expiry(web, access, monkeypatch):
+    base_headers, credentials = access
+    now = 1_800_000_000
+    monkeypatch.setattr(market_auth, "time", lambda: now)
+
     async def scenario():
+        nonlocal now
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                     base_url=PUBLIC, headers=access) as client:
+                                     base_url=PUBLIC, headers=base_headers) as client:
             for headers in ({"Host": "outside.example.test"}, {"Host": "localhost"},
                             {"X-Forwarded-Proto": "http"}, {"X-Forwarded-Proto": "https,http"},
                             {"Origin": "null"}):
                 assert (await client.post(SESSION, headers=headers)).status_code == 403
             del client.headers["Origin"]
             assert (await client.post(SESSION)).status_code == 403
-            assert (await client.post(SESSION, headers={"Origin": PUBLIC})).status_code == 200
+            assert (await client.post(SESSION, headers={"Origin": PUBLIC}, json=credentials)).status_code == 200
+            now += 30 * 86400 - 1
             assert (await client.get(URL)).status_code == 200
-            monkeypatch.setattr(market_access, "monotonic", lambda: float("inf"))
+            now += 1
             assert (await client.get(URL)).status_code == 401
-            monkeypatch.delenv("CASTOR_MARKET_ACCESS_SHA256")
-            assert (await client.post(SESSION, headers={"Origin": PUBLIC})).status_code == 503
+            monkeypatch.setattr(market_auth, "path", lambda: watchlist.path().with_name("not-configured"))
+            assert (await client.post(SESSION, headers={"Origin": PUBLIC}, json=credentials)).status_code == 503
+            assert not market_auth.path().exists()
             monkeypatch.delenv("CASTOR_MARKET_ORIGINS")
             assert (await client.get(URL)).status_code == 403
 
@@ -211,6 +221,52 @@ def test_proxy_origin_and_session_expiry(web, access, monkeypatch):
     assert web.get(URL, headers={"X-Forwarded-Proto": "https"}).status_code == 403
     assert web.get(URL, headers={"X-Forwarded-For": "192.0.2.1"}).status_code == 403
     assert web.get(URL).status_code == 200
+
+
+def test_password_rotation_revokes_all_browsers(access):
+    headers, credentials = access
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url=PUBLIC, headers=headers) as client:
+            assert (await client.post(SESSION, json=credentials)).status_code == 200
+            first = client.cookies[market_access.COOKIE]
+            client.cookies.clear()
+            assert (await client.post(SESSION, json=credentials)).status_code == 200
+            second = client.cookies[market_access.COOKIE]
+            assert first != second and market_auth.valid(first) and market_auth.valid(second)
+            new = secrets.token_urlsafe(14)
+            market_auth.set_password(new)
+            assert not market_auth.valid(first) and not market_auth.valid(second)
+            assert (await client.get(URL)).status_code == 401
+            assert (await client.post(SESSION, json=credentials)).status_code == 401
+            assert (await client.post(SESSION, json={"password": new})).status_code == 200
+
+    asyncio.run(scenario())
+
+
+def test_password_throttle_does_not_block_an_existing_session(access, monkeypatch):
+    headers, credentials = access
+    now = 1_800_000_000
+    monkeypatch.setattr(market_auth, "time", lambda: now)
+
+    async def scenario():
+        nonlocal now
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url=PUBLIC, headers=headers) as client:
+            assert (await client.post(SESSION, json=credentials)).status_code == 200
+            assert (await client.post(SESSION, json={"password": ""})).status_code == 400
+            malformed = await client.post(SESSION, content=br'{"password":"\ud800"}')
+            assert malformed.status_code == 400
+            for _ in range(5):
+                assert (await client.post(SESSION, json={"password": "wrong"})).status_code == 401
+            blocked = await client.post(SESSION, json=credentials)
+            assert blocked.status_code == 429 and blocked.headers["retry-after"] == "300"
+            assert (await client.get(URL)).status_code == 200
+            now += 300
+            assert (await client.post(SESSION, json=credentials)).status_code == 200
+
+    asyncio.run(scenario())
 
 
 def test_concurrent_edits_only_one_wins(web):

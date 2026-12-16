@@ -83,30 +83,25 @@ sh scripts/compose.sh up -d --no-deps --build frontend backend
 
 ```dotenv
 CASTOR_MARKET_ORIGINS=https://stocks.example.com
-CASTOR_MARKET_ACCESS_SHA256=
 ```
 
-多个完整来源用逗号分隔，不加路径或末尾斜杠。访问码必须由
-`secrets.token_urlsafe(32)` 随机生成，不能使用人工口令或同花顺 Key。
-在自己的电脑上运行以下命令一次，它只输出需要填入服务器的校验值。
+多个完整来源用逗号分隔，不加路径或末尾斜杠。首次启用或从旧版访问码升级时，
+在服务器项目目录运行以下命令，按提示输入两次独立的行情密码。终端不回显输入。
+不要将密码写在命令行、代码或 `.env` 中。旧的 `CASTOR_MARKET_ACCESS_SHA256` 不再使用。
 
 ```bash
-umask 077
-mkdir -p .secrets
-.venv/bin/python -B - <<'PY'
-import hashlib, secrets
-code = secrets.token_urlsafe(32)
-with open(".secrets/market_web_access", "x") as f:
-    f.write(code)
-print("CASTOR_MARKET_ACCESS_SHA256=" + hashlib.sha256(code.encode()).hexdigest())
-PY
+.venv/bin/python -E -s -B -m scripts.set_market_password
 ```
 
-更新服务器配置后重建 Web 后端容器。访问公网自选页时粘贴本机文件中的访问码，
-行情、自选列表、股票搜索和保存均需登录。登录持续 12 小时。当前单进程后端
-最多保留 16 个会话，退出会注销该会话，重启会注销全部会话。
-轮换时使用新文件生成新码，替换服务器校验值并重建后端。
-新闻访问方式和本机 SSH 转发入口保持不变。
+更新代码或来源配置后重建 Web 容器。公网自选与涨跌停池共用密码。
+登录后每个浏览器从登录时起保持 30 天，刷新不续期。关闭浏览器或重启 Web 服务不影响会话。
+清除站点 Cookie 后需要重新登录。最多保留 16 个会话，超出时最早的会话失效。
+退出只注销当前会话。重新运行上述命令设置密码后，所有旧会话立即失效，无需重启服务。
+共享密码在 5 分钟内连续输错 5 次会限制新登录，已登录的设备仍可使用。
+
+密码盐和 scrypt 校验值、随机会话令牌的摘要及到期时间存放在
+`CASTOR_DATA_ROOT/config/market_access.sqlite3`，默认位于 `data/config`。
+保留该目录的持久挂载。丢失文件后需重新设置密码。新闻和本机访问方式不变。
 
 ## 自选列表及查看
 

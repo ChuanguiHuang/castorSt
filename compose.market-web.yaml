@@ -3,7 +3,6 @@ services:
   backend:
     environment:
       CASTOR_MARKET_ORIGINS: ${CASTOR_MARKET_ORIGINS:-}
-      CASTOR_MARKET_ACCESS_SHA256: ${CASTOR_MARKET_ACCESS_SHA256:-}
     networks: [default, market]
     volumes:
       - ${CASTOR_DATA_ROOT:-./data}/config:/opt/castor/data/config

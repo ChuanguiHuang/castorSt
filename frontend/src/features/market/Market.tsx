@@ -36,15 +36,11 @@ export function MarketLogin({ onLogin, pools = false }: { onLogin: () => Promise
   const [error, setError] = useState('')
   return <form className="market-login" onSubmit={async event => {
     event.preventDefault()
-    const code = String(new FormData(event.currentTarget).get('code')).trim()
-    if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
-      setError('请粘贴完整的自选访问码')
-      return
-    }
+    const password = String(new FormData(event.currentTarget).get('password') ?? '')
     setBusy(true)
     setError('')
     try {
-      await login(code)
+      await login(password)
       await onLogin()
     } catch (e) {
       setError(e instanceof Error ? e.message : '暂时无法登录，请重试')
@@ -52,10 +48,10 @@ export function MarketLogin({ onLogin, pools = false }: { onLogin: () => Promise
   }}>
     <LockKeyhole size={25} className="text-primary"/>
     <h2>{pools ? '登录查看涨跌停池' : '登录我的自选'}</h2>
-    <p>{pools ? '使用自选访问码，查看盘中和历史涨跌停池。' : '输入访问码，查看并管理自选股票和 ETF。'}</p>
+    <p>登录后，此浏览器可保持登录 30 天。</p>
     <label className="market-search">
-      <input type="password" name="code" aria-label="自选访问码" placeholder="自选访问码"
-        autoComplete="current-password" required disabled={busy}/>
+      <input type="password" name="password" aria-label="行情密码" placeholder="请输入行情密码"
+        autoComplete="current-password" required maxLength={256} disabled={busy}/>
     </label>
     {error && <span role="alert" className="text-hot">{error}</span>}
     <button className="market-primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
