@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import json
 from pathlib import Path
 import runpy
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -15,6 +16,7 @@ from backend.app.collectors.cls.historical import FIRST_VISIBLE, day_bounds, his
 from backend.app.collectors.cls.history_run import History, pending_history_items
 from backend.app.collectors.cls.parser import fingerprint
 from backend.app.database import news
+from scripts import collect_cls_history
 from scripts.collect_cls_day import collect_day
 from scripts.collect_cls_history import report
 from scripts.local_db import connect
@@ -275,6 +277,40 @@ def test_empty_stall_and_same_second():
     assert result.rows == [tied[1]]
 
 
+@pytest.mark.parametrize("hour,minute,end,expected", [
+    (15, 59, "2026-12-14", "4341/4341 天 (100.00%)"),
+    (16, 0, "2026-12-15", "4341/4342 天 (99.98%)"),
+])
+def test_progress_rolls_over_at_shanghai_midnight(monkeypatch, tmp_path, capsys,
+                                                 hour, minute, end, expected):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz.key == "Asia/Shanghai"
+            return datetime(2026, 12, 15, hour, minute, tzinfo=UTC).astimezone(tz)
+
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    monkeypatch.setattr(collect_cls_history, "connect", lambda role: connection)
+    monkeypatch.setattr(collect_cls_history, "datetime", Clock)
+    monkeypatch.setattr("backend.app.collectors.cls.history_run.datetime", Clock)
+    monkeypatch.setattr("sys.argv", ["collect_cls_history", "progress"])
+    path = tmp_path / "sample.parquet"
+    path.write_bytes(b"x")
+    monkeypatch.setattr(collect_cls_history, "archive_path", lambda day: path)
+    record = {"status": "success", "file_size": 1, "article_count": 2}
+    known = {date(2015, 1, 26) + timedelta(days=i): record for i in range(4341)}
+    monkeypatch.setattr(collect_cls_history, "archives", lambda db, start, end: known)
+    monkeypatch.setattr(collect_cls_history, "pending_history_items", lambda db, start, end: {})
+
+    collect_cls_history.main()
+    output = capsys.readouterr().out
+    assert f"clsTelegraph  2015-01-26 至 {end}" in output
+    assert f"已归档 {expected}  独立新闻 8682 条" in output
+    assert ("未归档 1 天  2026-12-15" in output) == (end == "2026-12-15")
+    connection.execute.assert_called_once_with("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+
+
 def test_history_cli_requires_range_and_never_calls_docker(monkeypatch):
     entry = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/castor_st"))
     calls = []
@@ -287,7 +323,9 @@ def test_history_cli_requires_range_and_never_calls_docker(monkeypatch):
     entry["main"](["--history", str(START), str(END), "--max-pages", "7"])
     entry["main"](["--progress"])
     entry["main"](["--verify-history", str(START), str(END)])
+    entry["main"](["--progress", str(START), str(END)])
     assert calls[0][-5:] == ["history", str(START), str(END), "--max-pages", "7"]
     assert calls[1][-1] == "progress"
     assert calls[2][-3:] == ["verify", str(START), str(END)]
+    assert calls[3][-3:] == ["progress", str(START), str(END)]
     assert all("scripts.collect_cls_history" in cmd for cmd in calls)

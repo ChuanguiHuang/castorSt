@@ -1,4 +1,4 @@
-"""Explicit date ranges for CLS history, progress and offline integrity checks."""
+"""CLS history, archive coverage and offline integrity checks."""
 
 import argparse
 from datetime import date, datetime, timedelta
@@ -8,39 +8,21 @@ import psycopg
 from backend.app.archive.history import archive_path, archives, verify_day
 from backend.app.collectors.cls.client import CLSClient
 from backend.app.collectors.cls.historical import SHANGHAI
-from backend.app.collectors.cls.history_run import History, PREFIX, pending_history_items
+from backend.app.collectors.cls.history_run import History, pending_history_items
 from scripts.local_db import connect
 
 
-def latest(db):
-    row = db.execute("""
-        SELECT range_start,range_end FROM system.checkpoints
-        WHERE checkpoint_key LIKE %s ORDER BY updated_at DESC LIMIT 1
-    """, (PREFIX + "%",)).fetchone()
-    if row:
-        return History(row[0].astimezone(SHANGHAI).date(),
-                       row[1].astimezone(SHANGHAI).date() - timedelta(days=1))
-    day = db.execute("SELECT max(publish_date) FROM system.archive_tasks").fetchone()[0]
-    return History(day, day) if day else None
+PROGRESS_START = date(2015, 1, 26)
 
 
-def report(db, job, *, verify=False):
+def report(db, job, *, verify=False, coverage_only=False):
     """Fast status uses the catalog and file size. Verification reads every field and hash."""
-    states = job.checkpoints(db)
     known = archives(db, job.start, job.end)
     pending = pending_history_items(db, job.start, job.end)
-    # A day imported by the original single-day command has its own batch ID.
-    prior = [(r["validation_result"] or {}).get("batch") for r in known.values()]
-    batches = [str(job.batch)] if states else [b for b in prior if b]
-    pages, seconds = db.execute("""
-        SELECT coalesce(sum(page_count),0), coalesce(sum(extract(epoch FROM finished_at-started_at)),0)
-        FROM system.crawl_tasks WHERE batch_id = ANY(%s::uuid[])
-          AND fetch_mode='historical' AND status='success'
-    """, (batches,)).fetchone()
-    seconds = float(seconds)
     print(f"clsTelegraph  {job.start} 至 {job.end}")
     total = (job.end - job.start).days + 1
     done = articles = timed = 0
+    archive_seconds = 0.0
     missing = []
     for day in job.days():
         if day in pending:
@@ -63,11 +45,25 @@ def report(db, job, *, verify=False):
             continue
         done += 1
         articles += record["article_count"]
-        if (record["validation_result"] or {}).get("batch") == str(job.batch):
+        if not coverage_only and (record["validation_result"] or {}).get("batch") == str(job.batch):
             timed += 1
-            seconds += (record["finished_at"] - record["snapshot_at"]).total_seconds()
+            archive_seconds += (record["finished_at"] - record["snapshot_at"]).total_seconds()
     if missing:
         print(f"未归档 {len(missing)} 天  " + " ".join(map(str, missing if verify else missing[:5])))
+    if coverage_only:
+        print(f"已归档 {done}/{total} 天 ({done/total:.2%})  独立新闻 {articles} 条")
+        return done == total
+
+    states = job.checkpoints(db)
+    # A day imported by the original single-day command has its own batch ID.
+    prior = [(r["validation_result"] or {}).get("batch") for r in known.values()]
+    batches = [str(job.batch)] if states else [b for b in prior if b]
+    pages, seconds = db.execute("""
+        SELECT coalesce(sum(page_count),0), coalesce(sum(extract(epoch FROM finished_at-started_at)),0)
+        FROM system.crawl_tasks WHERE batch_id = ANY(%s::uuid[])
+          AND fetch_mode='historical' AND status='success'
+    """, (batches,)).fetchone()
+    seconds = float(seconds) + archive_seconds
     problems = 0
     for channel, (cursor, _, _, status, error, rejected) in states.items():
         state = "已覆盖" if cursor == job.lower else "下次上界 " + str(datetime.fromtimestamp(cursor, SHANGHAI))
@@ -96,7 +92,11 @@ def main():
         parser.error("需要起止日期 YYYY-MM-DD YYYY-MM-DD")
     if args.max_pages is not None and (args.action != "history" or args.max_pages <= 0):
         parser.error("页数上限仅用于采集，须为正整数")
-    job = History(*args.dates) if args.dates else None
+    if args.dates:
+        job = History(*args.dates)
+    else:
+        yesterday = datetime.now(SHANGHAI).date() - timedelta(days=1)
+        job = History(PROGRESS_START, yesterday)
     with connect("castor_app") as db:
         if args.action == "history":
             with CLSClient() as client:
@@ -105,11 +105,7 @@ def main():
                 print(f"已请求 {pages} 页，达到本次上限。使用相同日期范围继续。")
         with db.transaction():
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            job = job or latest(db)
-            if job is None:
-                print("尚无历史任务或已归档日期")
-                return
-            ok = report(db, job, verify=args.action == "verify")
+            ok = report(db, job, verify=args.action == "verify", coverage_only=not args.dates)
             if args.action == "history" and not finished and pages != args.max_pages:
                 raise SystemExit("翻页完成，仍有异常记录待补拉，相关日期未归档")
             if args.action == "verify":
